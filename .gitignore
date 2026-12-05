@@ -1,0 +1,42 @@
+# Python
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+env/
+ENV/
+
+# Datasets (too large for git)
+data/*.csv
+data/*.txt
+data/*.zip
+
+# Trained models (can be regenerated)
+models/*.pkl
+models/*.joblib
+
+# IDE
+.vscode/
+.idea/
+.vs/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Frontend
+frontend/node_modules/
+frontend/build/
+frontend/dist/
+
+# Jupyter
+.ipynb_checkpoints/
