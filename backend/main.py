@@ -80,7 +80,7 @@ async def get_status():
     """Get current system status"""
     return {
         "dataset_loaded": current_dataset is not None,
-        "dataset_records": len(current_dataset) if current_dataset is not None else 0,
+        "dataset_records": current_dataset["records"] if current_dataset is not None else 0,
         "model_trained": current_model is not None,
         "model_type": current_model.__class__.__name__ if current_model else None
     }
