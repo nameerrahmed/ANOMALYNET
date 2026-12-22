@@ -40,3 +40,9 @@ frontend/dist/
 
 # Jupyter
 .ipynb_checkpoints/
+
+!models/live_models.joblib
+# Private local monitoring records
+data/*.sqlite3*
+*.pcap
+*.pcapng

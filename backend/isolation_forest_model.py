@@ -78,7 +78,7 @@ class IsolationForestModel:
             X_test: Test features
 
         Returns:
-            predictions: Array of predictions (1 = normal, -1 = anomaly)
+            predictions: Array of binary predictions (0 = normal, 1 = anomaly)
             scores: Anomaly scores (more negative = more anomalous)
         """
         if not self.trained:
@@ -131,7 +131,7 @@ class IsolationForestModel:
         precision = precision_score(y_test, predictions, zero_division=0)
         recall = recall_score(y_test, predictions, zero_division=0)
         f1 = f1_score(y_test, predictions, zero_division=0)
-        cm = confusion_matrix(y_test, predictions)
+        cm = confusion_matrix(y_test, predictions, labels=[0, 1])
 
         # Print results
         print(f"\nAccuracy:  {accuracy:.4f} ({accuracy*100:.2f}%)")
@@ -148,6 +148,7 @@ class IsolationForestModel:
         print("\nDetailed Classification Report:")
         print(classification_report(
             y_test, predictions,
+            labels=[0, 1],
             target_names=['Normal', 'Anomaly'],
             zero_division=0
         ))
@@ -228,9 +229,8 @@ def main():
     training_path = os.path.join(script_dir, '..', 'data', 'UNSW_NB15_training-set.csv')
     processor = NetworkDataProcessor()
     df_train = processor.load_data(training_path)
-    df_train = processor.handle_missing_values(df_train)
-    df_train = processor.encode_categorical(df_train, fit=True)
     X_train, y_train = processor.split_features_labels(df_train)
+    X_train = processor.encode_categorical(processor.handle_missing_values(X_train))
 
     # Normalize training data
     import pandas as pd
@@ -247,9 +247,10 @@ def main():
     print("\nLoading TESTING dataset...")
     testing_path = os.path.join(script_dir, '..', 'data', 'UNSW_NB15_testing-set.csv')
     df_test = processor.load_data(testing_path)
-    df_test = processor.handle_missing_values(df_test)
-    df_test = processor.encode_categorical(df_test, fit=False)  # Use fitted encoders
     X_test, y_test = processor.split_features_labels(df_test)
+    X_test = processor.encode_categorical(
+        processor.handle_missing_values(X_test, fit=False), fit=False
+    )
 
     # Normalize testing data (use fitted scaler)
     X_test_scaled = processor.scaler.transform(X_test)

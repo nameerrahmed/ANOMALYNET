@@ -1,0 +1,324 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d131d">
+  <title>ANOMALYNET · Traffic Workbench</title>
+  <link rel="stylesheet" href="/assets/workbench.css?v=6">
+  <script src="/assets/workbench.js?v=19" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="#guide"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ANOMALY<span class="mint">NET</span><small>Network analytics</small></span></a>
+      <nav aria-label="Workbench sections">
+        <a href="#guide"><span aria-hidden="true">?</span> How to use</a>
+        <a href="#monitor-tab"><span aria-hidden="true">●</span> Live monitor</a>
+        <a href="#scan"><span aria-hidden="true">◎</span> Scan traffic</a>
+        <a href="#train-tab"><span aria-hidden="true">↑</span> Evaluate a model</a>
+        <a href="#results-tab"><span aria-hidden="true">◎</span> Results &amp; alerts</a>
+        <a href="#benchmark"><span aria-hidden="true">▥</span> Compare models</a>
+      </nav>
+      <a class="api-link" href="/docs">API documentation <span aria-hidden="true">↗</span></a>
+    </aside>
+    <main>
+      <header class="topbar"><span>Workspace <b> / </b> Traffic analysis</span><a href="#monitor-tab" id="monitor-indicator" class="text-link" role="status" hidden></a><span class="connection" id="connection" role="status">Connecting to API</span></header>
+      <div class="content">
+        <div class="page-heading">
+          <div><h1>Traffic workbench</h1><p>Evaluate a model on network traffic and decide which alerts need a closer look.</p></div>
+        </div>
+        <div id="train-tab" data-view hidden>
+        <div class="summary" aria-label="Evaluation dataset summary">
+          <article class="stat"><span>Dataset rows</span><strong id="total">—</strong><small id="dataset-name">No dataset loaded</small></article>
+          <article class="stat"><span>Normal traffic</span><strong id="normal">—</strong><small>Label 0</small></article>
+          <article class="stat"><span>Attack traffic</span><strong id="attacks">—</strong><small>Label 1</small></article>
+          <article class="stat"><span>Held-out alerts</span><strong id="alert-count">—</strong><small id="alert-context">After evaluation</small></article>
+        </div>
+        <div class="workspace-grid">
+          <section class="panel input-panel" id="dataset" aria-labelledby="dataset-title">
+            <div class="panel-heading"><h2 id="dataset-title">Traffic dataset</h2><p>For UNSW-NB15 here, choose the training CSV. Keep the test CSV for the official comparison.</p></div>
+            <form id="upload">
+              <label class="drop-zone" id="drop-zone" for="csv">
+                <span class="upload-icon" aria-hidden="true">↑</span>
+                <strong id="file-name">Choose a CSV or Wireshark capture</strong>
+                <span>CSV, PCAP or PCAPNG · up to 64 MiB</span>
+              </label>
+              <input class="file-input" id="csv" type="file" accept=".csv,.pcap,.pcapng,.cap">
+              <div id="evaluation-capture-tools" class="review-box" hidden>
+                <p>Evaluation requires known labels. Extract the flows, then create a CSV containing their first_packet and label (0 or 1).</p>
+                <button id="evaluation-convert" type="button" class="secondary">Download extracted flows</button>
+                <label for="evaluation-labels">Flow labels CSV</label>
+                <input id="evaluation-labels" type="file" accept=".csv">
+              </div>
+              <div class="actions">
+                <button id="upload-button" type="submit" disabled>Load dataset</button>
+                <button id="sample-button" type="button" class="secondary" disabled>Use sample</button>
+              </div>
+            </form>
+            <p class="status" id="upload-status" role="status">Load a dataset to enable training.</p>
+            <p class="data-note">Use only traffic you’re authorized to analyze. Remove sensitive fields such as IP addresses and device identifiers before uploading.</p>
+          </section>
+          <section class="panel" id="evaluate" aria-labelledby="evaluate-title">
+            <div class="panel-heading"><div><h2 id="evaluate-title">Model evaluation</h2><p>Split the uploaded rows 80/20. Report metrics on the held-out 20%.</p></div></div>
+            <div class="training-controls">
+              <label for="model">Model</label>
+              <select id="model">
+                <option value="isolation_forest">Isolation Forest</option>
+                <option value="one_class_svm">One-Class SVM</option>
+                <option value="random_forest">Random Forest</option>
+                <option value="gradient_boosting">Gradient Boosting</option>
+              </select>
+              <label id="parameter-label" for="contamination">Expected anomalies (%)</label>
+              <input id="contamination" type="number" min="0.01" max="50" step="0.01" value="5" required>
+              <button id="train" type="button" disabled>Train model</button>
+            </div>
+            <p class="model-help" id="model-help">Isolation Forest flags unusual flows. Keep 5% for a first run, then compare missed attacks and false alarms.</p>
+            <p class="status" id="train-status" role="status">Waiting for a dataset.</p>
+            <a id="view-results" class="text-link next-link" href="#results" hidden>View training evaluation ↓</a>
+          </section>
+        </div>
+          <section id="results-empty" class="panel">
+            <h2>No evaluation yet</h2>
+            <p class="data-note">Load a CSV or use the sample, then train a model to see its results and alerts here.</p>
+            <a href="#train-tab" class="text-link next-link">Go to model training →</a>
+          </section>
+          <section id="results" class="panel" aria-labelledby="results-title" hidden>
+              <h2 id="results-title">Evaluation results</h2>
+              <dl class="metrics">
+                <div><dt>Precision</dt><dd><span id="precision"></span><small>Alerts that were attacks</small></dd></div>
+                <div><dt>Recall</dt><dd><span id="recall"></span><small>Attacks the model caught</small></dd></div>
+                <div><dt>F1 score</dt><dd><span id="f1_score"></span><small>Balances precision and recall</small></dd></div>
+              </dl>
+              <div class="table-scroll">
+                <table>
+                  <caption>Confusion matrix</caption>
+                  <thead><tr><th scope="col">Actual class</th><th scope="col">Predicted normal</th><th scope="col">Predicted attack</th></tr></thead>
+                  <tbody>
+                    <tr><th scope="row">Normal</th><td id="tn" class="correct"></td><td id="fp" class="mistake"></td></tr>
+                    <tr><th scope="row">Attack</th><td id="fn" class="mistake"></td><td id="tp" class="correct"></td></tr>
+                  </tbody>
+                </table>
+              </div>
+          </section>
+        <section class="panel risk-panel" id="evaluation-insight" aria-labelledby="risk-title" hidden>
+          <div class="panel-heading split-heading">
+            <div><h2 id="risk-title">What this run tells you</h2><p id="holdout-summary"></p></div>
+            <a href="#alerts" class="text-link">Review flagged traffic <span aria-hidden="true">↓</span></a>
+          </div>
+          <div class="risk-grid">
+            <article class="risk-item"><h3>Missed attacks</h3><strong id="missed-summary"></strong><p id="missed-next"></p></article>
+            <article class="risk-item"><h3>False alarms</h3><strong id="false-summary"></strong><p id="false-next"></p></article>
+          </div>
+          <p class="data-note">These results describe the test rows in this run. For live traffic decisions, validate the model on representative data and corroborate alerts with logs.</p>
+        </section>
+        <section class="panel" id="alerts" aria-labelledby="alerts-title">
+          <div class="panel-heading"><div><h2 id="alerts-title">Flagged traffic</h2><p>Review up to 10 highest-ranked alerts. The outcome comes from the dataset label.</p></div></div>
+          <p class="status" id="flagged-status" role="status">Run an evaluation to inspect alerts.</p>
+          <div class="table-scroll" id="flagged-table" hidden>
+            <table aria-label="Ranked traffic alerts">
+              <thead><tr><th scope="col">Data row</th><th scope="col">Protocol</th><th scope="col">Source packets</th><th scope="col">Source bytes</th><th id="alert-score-heading" scope="col">Anomaly score</th><th scope="col">Outcome</th></tr></thead>
+              <tbody id="flagged-rows"></tbody>
+            </table>
+          </div>
+          <div id="alert-review" class="review-box" hidden>
+            <h3 id="review-title" tabindex="-1"></h3>
+            <p id="review-finding"></p>
+            <ol>
+              <li>Open the original CSV and find this data row, counting from the first row after the header.</li>
+              <li>Compare its protocol and packet volume with similar flows. If you have access, check the matching firewall or endpoint logs for context.</li>
+              <li>Record your finding and escalate through your normal incident process if the logs support it. Avoid blocking traffic based on a model alert alone.</li>
+            </ol>
+          </div>
+        </section>
+        </div>
+        <section class="panel" id="benchmark" data-view aria-labelledby="benchmark-title" hidden>
+          <div class="panel-heading split-heading">
+            <div><h2 id="benchmark-title">Model benchmark</h2><p>Compare normal-only detectors and supervised classifiers on the official UNSW-NB15 test split.</p></div>
+            <button id="compare" type="button" disabled>Run comparison</button>
+          </div>
+          <div class="benchmark-files" aria-label="Required benchmark files">
+            <div><strong>Train</strong><code>UNSW_NB15_training-set.csv</code></div>
+            <div><strong>Test</strong><code>UNSW_NB15_testing-set.csv</code></div>
+          </div>
+          <p class="status" id="compare-status" role="status">Checking benchmark files…</p>
+          <div class="table-scroll" id="comparison" hidden>
+            <table class="benchmark-table" aria-label="UNSW-NB15 model comparison">
+              <thead><tr><th scope="col">Model</th><th scope="col">Training labels</th><th scope="col">Precision</th><th scope="col">Recall</th><th scope="col">F1</th><th scope="col">Attacks caught</th><th scope="col">Attacks missed</th><th scope="col">False alarms</th></tr></thead>
+              <tbody id="comparison-rows"></tbody>
+            </table>
+          </div>
+          <div id="benchmark-insight" class="review-box" hidden>
+            <h3>Choosing a model</h3>
+            <p id="benchmark-summary"></p>
+            <p>Use recall when missed attacks are your main concern. Check false alarms against how many alerts you can review. The detectors learn from normal rows, while the classifiers also learn from labeled attacks.</p>
+          </div>
+        </section>
+        <section class="panel" id="scan" data-view aria-labelledby="scan-title" hidden>
+          <div class="panel-heading"><h2 id="scan-title">Scan your traffic</h2><p>Choose a model and upload a CSV or Wireshark capture. Capture packets are grouped into IP flows.</p></div>
+          <div id="scan-overview" class="review-box" hidden>
+            <h3>Latest completed scan</h3>
+            <p id="scan-overview-text"></p>
+            <a href="#results-tab" class="text-link next-link">Open full scan report →</a>
+          </div>
+          <form id="scan-form" class="scan-form">
+            <div class="scan-field">
+              <label for="scan-file">Traffic to check <span class="field-note">Required</span></label>
+              <p id="scan-file-help">Choose CSV, PCAP, PCAPNG or CAP. No labels needed.</p>
+              <input id="scan-file" name="file" type="file" accept=".csv,.pcap,.pcapng,.cap" aria-describedby="scan-file-help" required>
+            </div>
+            <div class="scan-field">
+              <label for="scan-detector">Detection model</label>
+              <p id="scan-model-help">Start with Isolation Forest if you’re unsure.</p>
+              <select id="scan-detector" name="model_type" aria-describedby="scan-model-help">
+                <option value="isolation_forest">Isolation Forest</option>
+                <option value="one_class_svm">One-Class SVM</option>
+                <option value="random_forest">Random Forest</option>
+                <option value="gradient_boosting">Gradient Boosting</option>
+              </select>
+            </div>
+            <div class="scan-field scan-reference">
+              <label for="scan-reference">Reference data for training <span class="field-note">Optional</span></label>
+              <p id="scan-detector-help">Leave blank to learn from the file you’re scanning. If you add a training CSV, use mostly normal traffic with matching column names and units. Use at least 20 rows in the file the model learns from.</p>
+              <input id="scan-reference" name="reference" type="file" accept=".csv,.pcap,.pcapng,.cap" aria-describedby="scan-detector-help">
+              <div id="scan-reference-tools" hidden>
+                <button id="reference-convert" class="secondary" type="button">Download extracted reference flows</button>
+                <label for="scan-reference-labels">Flow labels CSV (required for Random Forest or Gradient Boosting)</label>
+                <input id="scan-reference-labels" type="file" accept=".csv">
+              </div>
+            </div>
+            <div class="scan-submit">
+              <button id="scan-button" type="submit">Scan traffic</button>
+              <span>Opens Results &amp; alerts when you submit.</span>
+            </div>
+          </form>
+        </section>
+        <section class="panel" id="monitor-tab" data-view hidden>
+          <div class="panel-heading"><h2>Live network monitor</h2><p>Monitor an authorized local interface in 10-second capture windows. You can close the browser after starting. Keep FastAPI running to continue capture.</p></div>
+          <form id="monitor-form" class="scan-form">
+            <div class="scan-field"><label for="monitor-interface">Network interface</label><select id="monitor-interface" required><option value="">Load interfaces first</option></select><button id="monitor-refresh" type="button" class="secondary">Find network interfaces</button></div>
+            <div class="scan-field"><label for="monitor-model">Pretrained detector</label><select id="monitor-model"><option value="mlp">Neural network (MLP)</option><option value="isolation_forest">Isolation Forest</option><option value="one_class_svm">One-Class SVM</option><option value="random_forest" selected>Random Forest</option><option value="gradient_boosting">Gradient Boosting</option></select><p id="monitor-model-info">Loading offline evaluation results…</p></div>
+            <div class="scan-field scan-reference"><h3>How monitoring works</h3><p>The app groups captured IP packets into bidirectional flows for each capture window and applies the saved model to eight flow measurements. Flagged flows are unusual or resemble labeled attacks in the model’s reference data. Each flag can be investigated using its endpoints, packet counts and feature signal.</p></div>
+            <div class="scan-submit"><button id="monitor-start" type="submit">Start monitoring</button><button id="monitor-stop" type="button" class="secondary" disabled>Stop</button></div>
+          </form>
+          <p id="monitor-status" class="status" role="status">Monitoring is off.</p>
+          <div class="summary"><article class="stat"><span>Packets captured</span><strong id="monitor-packets">0</strong></article><article class="stat"><span>Flows evaluated</span><strong id="monitor-total">0</strong></article><article class="stat"><span>Flows flagged</span><strong id="monitor-alerts">0</strong></article><article class="stat"><span>Flagged share</span><strong id="monitor-share">0%</strong></article></div>
+          <details><summary>Compare neural network and Random Forest</summary>
+            <table><caption>Official held-out UNSW-NB15 test set</caption><thead><tr><th>Model</th><th>Precision</th><th>Recall</th><th>F1</th><th>False alarms</th><th>Missed attacks</th></tr></thead><tbody id="live-benchmark"></tbody></table>
+            <p id="review-comparison"></p><p>A review applies to all flows in its alert group. Local counts cover reviewed groups that have predictions from both models.</p></details>
+          <section id="session-report" hidden aria-labelledby="session-title">
+            <h2 id="session-title" tabindex="-1">Monitoring session summary</h2>
+            <p id="session-totals"></p><p id="session-verdict"></p>
+            <div class="table-scroll"><table><caption>Activity by priority</caption><thead><tr><th>Priority</th><th>Activity</th><th>Groups</th><th>Flows</th><th>What to do</th></tr></thead><tbody id="session-activity"></tbody></table></div>
+            <p>Live traffic has no verified labels. Measuring accuracy, missed threats and false alarms requires independently reviewed flows.</p>
+          </section>
+          <div class="table-scroll"><table><caption>Saved alert history</caption><thead><tr><th>Last seen</th><th>Priority</th><th>Activity</th><th>Source</th><th>Destination</th><th>Flows</th><th>Why it appeared</th><th>What to do</th><th>Your review</th></tr></thead><tbody id="monitor-rows"></tbody></table></div><button id="history-back" type="button">Newer groups</button> <button id="history-next" type="button">Older groups</button>
+          <p class="data-note">Inspect the related device and firewall logs when an alert occurs. A flag identifies unusual traffic for review.</p>
+        </section>
+        <section class="panel" id="results-tab" data-view aria-labelledby="scan-results-title" hidden>
+          <div class="panel-heading"><h2 id="scan-results-title">Scan results &amp; alerts</h2><p>Review the latest traffic scan. <a class="text-link" href="#scan">Run a scan →</a></p></div>
+          <p id="scan-status" class="status" role="status">Run a traffic scan to see its results here.</p>
+          <div id="scan-export-tools" class="actions" hidden>
+            <a id="scan-download" class="text-link" download="flagged-traffic.csv">Download all flagged rows (CSV) ↓</a>
+            <label for="scan-extra-feature">Extra feature column</label>
+            <select id="scan-extra-feature"></select>
+          </div>
+          <div id="scan-summary" class="summary" hidden>
+            <article class="stat"><span>Flows scanned</span><strong id="scan-total"></strong></article>
+            <article class="stat"><span>Flagged for review</span><strong id="scan-flagged"></strong></article>
+            <article class="stat"><span>Unflagged</span><strong id="scan-unflagged"></strong></article>
+            <article class="stat"><span>Share flagged</span><strong id="scan-share"></strong></article>
+          </div>
+          <div id="scan-patterns" class="review-box" hidden>
+            <h3>What stands out</h3>
+            <p id="scan-pattern-summary"></p>
+            <p>These are patterns in the flagged rows. They can guide a review, but they cannot identify the cause of an alert or confirm an attack.</p>
+            <div id="scan-protocols" class="table-scroll" hidden>
+              <table><caption id="scan-protocol-caption">Alerts by protocol</caption><thead><tr><th scope="col">Protocol</th><th scope="col">Scanned</th><th scope="col">Flagged</th><th scope="col">Share flagged</th></tr></thead><tbody id="scan-protocol-rows"></tbody></table>
+            </div>
+            <div id="scan-comparisons" class="table-scroll" hidden>
+              <table><caption>Typical values in training and in this scan (medians)</caption><thead><tr><th scope="col">Traffic measure</th><th scope="col">Training reference</th><th scope="col">Flagged in this scan</th><th scope="col">Unflagged in this scan</th></tr></thead><tbody id="scan-comparison-rows"></tbody></table>
+            </div>
+          </div>
+          <details id="scan-columns" class="review-box" hidden>
+            <summary>Columns used in this scan</summary>
+            <p id="scan-features"></p>
+          </details>
+          <div id="scan-results" class="table-scroll" hidden>
+            <table aria-label="Flagged traffic from this scan">
+              <caption>All flagged traffic</caption>
+              <thead><tr><th scope="col">Data row</th><th scope="col">Strongest feature signal</th><th scope="col">Protocol</th><th scope="col">Source packets</th><th scope="col">Destination packets</th><th scope="col">Source bytes</th><th scope="col">Destination bytes</th><th scope="col">Packet rate</th><th id="scan-extra-heading" scope="col" hidden></th><th id="scan-score-heading" scope="col">Anomaly score</th></tr></thead>
+              <tbody id="scan-rows"></tbody>
+            </table>
+          </div>
+          <p id="scan-explanation" class="data-note" hidden>The highlighted feature is the one whose replacement with a typical training value reduced suspicion the most. The model considers several features together, so some rows have no clear single signal.</p>
+          <div id="scan-pagination" class="actions" hidden>
+            <button id="scan-previous" type="button" class="secondary">Previous</button>
+            <span id="scan-page-status" class="status" role="status"></span>
+            <button id="scan-more" type="button" class="secondary">Next</button>
+          </div>
+          <div class="review-box" id="scan-next" hidden>
+            <h3>What to do next</h3>
+            <ol id="scan-next-steps"></ol>
+          </div>
+        </section>
+        <div id="guide" data-view>
+          <section class="panel guide" aria-labelledby="guide-title">
+            <h2 id="guide-title">How to use ANOMALYNET</h2>
+            <a href="#monitor-tab" class="text-link next-link">Monitor live traffic →</a>
+            <a href="#scan" class="text-link next-link">Scan a Wireshark capture →</a>
+            <div class="guide-grid">
+              <div>
+                <h3>Train a model on one CSV</h3>
+                <ol>
+                  <li>Open <a href="#train-tab">Evaluate a model</a>. Choose <strong>Use sample</strong> for a practice run, or select a CSV with a <code>label</code> column (0 for normal traffic, 1 for attacks) and select <strong>Load dataset</strong>.</li>
+                  <li>Pick a model. Isolation Forest is a starting point for unusual traffic. Try Random Forest or Gradient Boosting when you have labeled examples of normal traffic and attacks.</li>
+                  <li>Select <strong>Train model</strong>. The app uses part of your data to learn and saves 20% to check how well it did.</li>
+                  <li>Read the evaluation directly below the training form. Check missed attacks and false alarms, then select a flagged row number for review steps.</li>
+                </ol>
+              </div>
+              <div>
+                <h3>Scan traffic without labels</h3>
+                <ol>
+                  <li>Open <a href="#scan">Scan traffic</a> and choose a model and a CSV or PCAP/PCAPNG capture to scan.</li>
+                  <li>To train on your own reference data, also choose a <strong>Training CSV</strong> with matching traffic columns. Random Forest and Gradient Boosting need 0/1 labels in the training CSV. Isolation Forest and One-Class SVM can learn from mostly normal traffic without labels.</li>
+                  <li>Select <strong>Scan traffic</strong>. The app opens <a href="#results-tab">Results &amp; alerts</a>, where you can review flagged rows against your logs.</li>
+                </ol>
+              </div>
+              <div>
+                <h3>Compare models on the official test set</h3>
+                <ol>
+                  <li>Place the official UNSW-NB15 training and testing CSVs in the project’s <code>data</code> folder. <a href="#benchmark">Compare models</a> lists the exact filenames.</li>
+                  <li>Open <strong>Compare models</strong> and select <strong>Run comparison</strong>. The app learns from the training file and checks all four models against the same test file.</li>
+                  <li>Compare how many attacks each model missed and how many false alarms it raised. Record those counts alongside F1 if you’re reporting the results.</li>
+                </ol>
+              </div>
+            </div>
+          </section>
+          <section class="panel guide" aria-labelledby="statistics-title">
+            <h2 id="statistics-title">What the numbers mean</h2>
+            <dl class="glossary">
+              <div><dt>Dataset rows</dt><dd>How many traffic records you loaded. Normal and attack counts come from the labels in the CSV.</dd></div>
+              <div><dt>Held-out rows and alerts</dt><dd>Held-out rows are saved for testing. Alerts are the test rows the model flagged for review.</dd></div>
+              <div><dt>Precision</dt><dd>Of all the alerts, how many were labeled attacks? A score of 0.80 means 8 out of 10 alerts were attacks.</dd></div>
+              <div><dt>Recall</dt><dd>Of all labeled attacks, how many did the model catch? A score of 0.80 means it caught 8 out of 10 attacks.</dd></div>
+              <div><dt>F1 score</dt><dd>A score from 0 to 1 that summarizes precision and recall together. It falls when either one is low.</dd></div>
+              <div><dt>Confusion matrix</dt><dd>A four-cell table showing normal traffic passed correctly, normal traffic flagged by mistake, attacks missed, and attacks caught.</dd></div>
+              <div><dt>Anomaly score</dt><dd>How unusual a row looks to the selected detector. Lower scores rank higher for review. Compare scores within the same run.</dd></div>
+              <div><dt>Attack probability</dt><dd>How likely a classifier thinks the row is an attack. Higher values rank higher for review. Check the dataset label and available logs for context.</dd></div>
+            </dl>
+          </section>
+          <section class="panel guide" aria-labelledby="next-title">
+            <h2 id="next-title">What to do next</h2>
+            <ul>
+              <li><strong>Many attacks missed?</strong> Compare recall with another model using the same data split. Check whether the extra alerts are manageable.</li>
+              <li><strong>Many false alarms?</strong> Review flagged normal rows and compare precision across models. Check the flow details and logs before escalating.</li>
+              <li><strong>Good results on the sample?</strong> Run the official benchmark or evaluate on a separate set that reflects the traffic you care about.</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

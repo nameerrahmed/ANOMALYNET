@@ -3,11 +3,10 @@ Data Preprocessing Module for ANOMALYNET
 Loads, cleans, and prepares network traffic data for anomaly detection
 """
 import pandas as pd
-import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, LabelEncoder
 import pickle
-import os
+from pathlib import Path
 
 class NetworkDataProcessor:
     """
@@ -18,6 +17,7 @@ class NetworkDataProcessor:
         self.scaler = StandardScaler()
         self.label_encoders = {}
         self.feature_names = None
+        self.fill_values = {}
 
     def load_data(self, filepath):
         """
@@ -34,7 +34,7 @@ class NetworkDataProcessor:
         print(f"✓ Loaded {len(df)} records with {len(df.columns)} columns")
         return df
 
-    def handle_missing_values(self, df):
+    def handle_missing_values(self, df, fit=True):
         """
         Handle missing values in the dataset
 
@@ -46,17 +46,15 @@ class NetworkDataProcessor:
         """
         print("Handling missing values...")
 
-        # Fill numeric columns with median
-        numeric_cols = df.select_dtypes(include=[np.number]).columns
-        for col in numeric_cols:
-            if df[col].isnull().any():
-                df[col].fillna(df[col].median(), inplace=True)
-
-        # Fill categorical columns with mode
-        categorical_cols = df.select_dtypes(include=['object']).columns
-        for col in categorical_cols:
-            if df[col].isnull().any():
-                df[col].fillna(df[col].mode()[0], inplace=True)
+        if fit:
+            self.fill_values = {}
+            for col in df.columns:
+                values = df[col].dropna()
+                if pd.api.types.is_numeric_dtype(df[col]):
+                    self.fill_values[col] = values.median() if len(values) else 0
+                else:
+                    self.fill_values[col] = values.mode().iloc[0] if len(values) else "missing"
+        df = df.fillna(self.fill_values)
 
         print(f"✓ Handled missing values")
         return df
@@ -73,29 +71,19 @@ class NetworkDataProcessor:
             DataFrame with encoded features
         """
         print("Encoding categorical features...")
-        categorical_cols = df.select_dtypes(include=['object']).columns
+        df = df.copy()
+        if fit:
+            categorical = df.select_dtypes(include=['object', 'string', 'category'])
+            self.label_encoders = {
+                col: LabelEncoder().fit(categorical[col].astype(str))
+                for col in categorical.columns if col != 'label'
+            }
+        for col, encoder in self.label_encoders.items():
+            values = df[col].astype(str)
+            # Use the first fitted category as the fallback for unseen values.
+            df[col] = encoder.transform(values.where(values.isin(encoder.classes_), encoder.classes_[0]))
 
-        # Exclude 'label' column if it exists
-        categorical_cols = [col for col in categorical_cols if col != 'label']
-
-        for col in categorical_cols:
-            if fit:
-                # Create and fit new encoder
-                le = LabelEncoder()
-                df[col] = le.fit_transform(df[col].astype(str))
-                self.label_encoders[col] = le
-            else:
-                # Use existing encoder
-                if col in self.label_encoders:
-                    # Handle unseen categories by mapping to most common class
-                    le = self.label_encoders[col]
-                    most_common = le.classes_[0]  # Use first class as default
-                    df[col] = df[col].astype(str).apply(
-                        lambda x: x if x in le.classes_ else most_common
-                    )
-                    df[col] = le.transform(df[col])
-
-        print(f"✓ Encoded {len(categorical_cols)} categorical columns")
+        print(f"✓ Encoded {len(self.label_encoders)} categorical columns")
         return df
 
     def normalize_features(self, df, fit=True):
@@ -123,7 +111,8 @@ class NetworkDataProcessor:
         print(f"✓ Normalized {len(feature_cols)} features")
         return df
 
-    def split_features_labels(self, df):
+    @staticmethod
+    def split_features_labels(df):
         """
         Split DataFrame into features (X) and labels (y)
 
@@ -133,18 +122,36 @@ class NetworkDataProcessor:
         Returns:
             X (features), y (labels)
         """
-        if 'label' in df.columns:
-            X = df.drop(['label'], axis=1)
-            if 'id' in X.columns:
-                X = X.drop(['id'], axis=1)
-            y = df['label']
-            return X, y
-        else:
-            # No labels (real-world unlabeled data)
-            X = df.copy()
-            if 'id' in X.columns:
-                X = X.drop(['id'], axis=1)
-            return X, None
+        identifiers = {
+            'id', 'label', 'attack_cat', 'flow_id', 'timestamp', 'end_timestamp',
+            'src_ip', 'dst_ip', 'src_port', 'dst_port', 'first_packet', 'last_packet',
+            'source_ip', 'destination_ip', 'srcip', 'dstip',
+        }
+        columns = [column for column in df if column.strip().lower() in identifiers]
+        return df.drop(columns=columns), df.get('label')
+
+    def fit_train_transform_test(self, train, test):
+        """Fit preprocessing on train and apply the same transformations to test."""
+        return self.fit_transform(train), self.transform(test)
+
+    def fit_transform(self, train):
+        train = self.encode_categorical(self.handle_missing_values(train))
+        self.feature_names = list(train.columns)
+        return self.scaler.fit_transform(train)
+
+    def transform(self, features):
+        missing = [column for column in self.feature_names if column not in features.columns]
+        if missing:
+            raise ValueError(f"Missing model columns: {', '.join(missing)}.")
+        features = features.loc[:, self.feature_names].copy()
+        for column in self.feature_names:
+            if column not in self.label_encoders:
+                try:
+                    features[column] = pd.to_numeric(features[column])
+                except ValueError as exc:
+                    raise ValueError(f"Column '{column}' must contain numeric values.") from exc
+        features = self.encode_categorical(self.handle_missing_values(features, fit=False), fit=False)
+        return self.scaler.transform(features)
 
     def preprocess_pipeline(self, filepath, test_size=0.2, random_state=42):
         """
@@ -165,13 +172,6 @@ class NetworkDataProcessor:
         # Load data
         df = self.load_data(filepath)
 
-        # Handle missing values
-        df = self.handle_missing_values(df)
-
-        # Encode categorical features
-        df = self.encode_categorical(df, fit=True)
-
-        # Split features and labels before normalization
         X, y = self.split_features_labels(df)
 
         # Split into train/test
@@ -188,17 +188,9 @@ class NetworkDataProcessor:
             y_train, y_test = None, None
             print(f"\n✓ Split data (unlabeled): {len(X_train)} training, {len(X_test)} testing")
 
-        # Normalize features (fit on training, transform both)
-        X_train_scaled = pd.DataFrame(
-            self.scaler.fit_transform(X_train),
-            columns=X_train.columns
-        )
-        X_test_scaled = pd.DataFrame(
-            self.scaler.transform(X_test),
-            columns=X_test.columns
-        )
-
-        self.feature_names = list(X_train.columns)
+        train_values, test_values = self.fit_train_transform_test(X_train, X_test)
+        X_train_scaled = pd.DataFrame(train_values, columns=self.feature_names)
+        X_test_scaled = pd.DataFrame(test_values, columns=self.feature_names)
 
         print("\n" + "="*60)
         print(f"Preprocessing Complete!")
@@ -216,6 +208,7 @@ class NetworkDataProcessor:
         with open(filepath, 'wb') as f:
             pickle.dump({
                 'scaler': self.scaler,
+                'fill_values': self.fill_values,
                 'label_encoders': self.label_encoders,
                 'feature_names': self.feature_names
             }, f)
@@ -226,6 +219,7 @@ class NetworkDataProcessor:
         with open(filepath, 'rb') as f:
             data = pickle.load(f)
             self.scaler = data['scaler']
+            self.fill_values = data.get('fill_values', {})
             self.label_encoders = data['label_encoders']
             self.feature_names = data['feature_names']
         print(f"✓ Loaded preprocessor from {filepath}")
@@ -239,9 +233,10 @@ def main():
     processor = NetworkDataProcessor()
 
     # Path to sample data
-    data_path = "../data/sample_network_traffic.csv"
+    root = Path(__file__).resolve().parents[1]
+    data_path = root / "data" / "sample_network_traffic.csv"
 
-    if not os.path.exists(data_path):
+    if not data_path.is_file():
         print(f"Error: Data file not found at {data_path}")
         print("Please run generate_sample_data.py first")
         return
@@ -254,7 +249,9 @@ def main():
     )
 
     # Save preprocessor
-    processor.save_preprocessor('../models/preprocessor.pkl')
+    models_dir = root / "models"
+    models_dir.mkdir(exist_ok=True)
+    processor.save_preprocessor(models_dir / "preprocessor.pkl")
 
     print("Sample of preprocessed training data:")
     print(X_train.head())
