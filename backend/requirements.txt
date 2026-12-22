@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+dpkt
+scikit-learn
+numpy
+torch
+transformers
+safetensors
+python-multipart
+pytest
+httpx
