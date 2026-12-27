@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>AnomalyNet project summary</title>
+<meta name="claude:search" content="A project summary of AnomalyNet, a network traffic anomaly detection workbench. It explains the processing pipeline, the three screens, the eleven models, measured results per attack type, and the limits. Navy and white report with a bar chart; also a project overview or demo handout.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070f26);--ink:light-dark(#0b1f4b,#e9eefb);--soft:light-dark(#46557a,#a9b6d6);--line:light-dark(#d5dbe8,#26355f);--bar:light-dark(#0b1f4b,#8ea6e6);--hit:light-dark(#e0115f,#ff5c93)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.n{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:700;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,50px);max-width:20ch}h2{font-size:clamp(24px,3vw,32px);margin-bottom:12px}h3{font-size:18px;margin-bottom:6px}
+p{margin:0 0 12px;max-width:70ch}small,.s{color:var(--soft);font-size:14px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.in{max-width:1240px;margin:auto}
+.top{background:#0b1f4b;color:#fff}.top p{font-size:18px;margin:16px 0 28px}
+.flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+.flow li{background:#1b3370;padding:18px 16px}.flow li:last-child{background:#c40d52}
+.flow b{display:block;font:700 19px/1.2 "Red Hat Display",system-ui,sans-serif;margin-bottom:6px}.flow span{font-size:14px}
+.g3,.g4,.g2{display:grid;gap:28px;grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+section+section .in{border-top:1px solid var(--line);padding-top:clamp(28px,4vw,56px)}section+section{padding-top:0}
+ul{margin:0;padding-left:20px}li{margin-bottom:6px}.flow li{margin:0}
+.n{font-size:clamp(30px,4vw,44px);color:var(--hit);margin-bottom:6px}
+.bars{columns:2;column-gap:48px;margin-top:20px}.r{display:grid;grid-template-columns:155px minmax(0,1fr) 44px;gap:10px;align-items:center;break-inside:avoid;padding:4px 0;font-size:14px}
+.r i{display:block;height:14px;background:var(--bar)}.r.w i{background:var(--hit)}.r b{text-align:right}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+@media(max-width:800px){.g3,.g2{grid-template-columns:minmax(0,1fr)}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.flow{grid-template-columns:minmax(0,1fr)}.bars{columns:1}}
+@media(max-width:600px){table{font-size:13px}}
+</style></head><body>
+<header class="band top"><div class="in">
+<h1>AnomalyNet finds unusual network traffic and explains why</h1>
+<p>It reads network packets, from a capture file or live from this computer, and uses machine learning to flag attacks and network faults. Each alert shows the measurements that caused it and the packets behind it.</p>
+<ol class="flow">
+<li><b>Packets</b><span>A PCAP file, or a live network adapter through Npcap</span></li>
+<li><b>Preprocessing</b><span>Keep the needed header fields and follow each TCP connection</span></li>
+<li><b>Features</b><span>39 measurements per time window, or 25 per single packet</span></li>
+<li><b>Model</b><span>Score the traffic: 0 is typical, 1 is the alert line</span></li>
+<li><b>Alert</b><span>Likely attack type, the reasons, and the packets</span></li>
+</ol></div></header>
+
+<section class="band"><div class="in"><h2>What you can do with it</h2><div class="g3">
+<div><h3>Analyze a capture</h3><ul><li>Upload a PCAP or use one of four example captures</li><li>See the anomaly score over time and a list of alerts</li><li>Open an alert to compare each feature with its usual range</li><li>Inspect the packets, with retransmissions and similar events marked</li><li>Export the alerts as CSV</li></ul></div>
+<div><h3>Monitor live traffic</h3><ul><li>Checks the last 2 seconds of traffic every half second</li><li>Learns what is normal on your own network first</li><li>Sends a Windows notification for a new alert</li><li>Keeps running when the page is closed</li><li>Can inject a simulated attack for testing; nothing is sent over the network</li></ul></div>
+<div><h3>Train and compare models</h3><ul><li>Choose models, features, window size and false-alarm target</li><li>Compare precision, recall, F1, false alarms and PR-AUC</li><li>See which attack types each model catches</li><li>Hide one attack from training to test whether it is still caught</li></ul></div>
+</div></div></section>
+
+<section class="band"><div class="in"><h2>Why it looks at windows, not only packets</h2>
+<p>Many problems only show as a pattern. One retransmitted packet is normal, but 20% is not. One SYN packet opens a connection, while thousands without replies are a flood. So the default is to summarize 2 seconds of traffic: packet rates, TCP flags, ports tried by one host, retransmissions, DNS and ARP behaviour.</p>
+<p>Single-packet mode is still useful for packets that are wrong by themselves, such as illegal flag combinations.</p></div></section>
+
+<section class="band"><div class="in"><h2>Eleven models, two ways of learning</h2>
+<table><thead><tr><th>Learns from</th><th>Models</th><th>Strength</th></tr></thead><tbody>
+<tr><td>Normal traffic only</td><td>Isolation Forest, Local Outlier Factor, One-Class SVM, Z-score baseline, Autoencoder, Variational Autoencoder, Deep SVDD</td><td>Can flag attacks it was never shown</td></tr>
+<tr><td>Normal traffic and labeled attacks</td><td>Random Forest, Logistic Regression, Neural Network</td><td>Learns what known attacks look like</td></tr>
+<tr><td>Both</td><td>Combined, the default</td><td>Alerts when any member does: One-Class SVM, Local Outlier Factor, Z-score or Random Forest</td></tr>
+</tbody></table>
+<p style="margin-top:16px">Hiding attacks from training shows the difference. With ARP spoofing hidden, Random Forest fell from 98% to 0% caught, while Combined stayed at 100%.</p></div></section>
+
+<section class="band"><div class="in"><h2>Measured results</h2>
+<p>All numbers come from simulated traffic made by the project's own generator, using captures kept separate from training. Real networks are more varied, so expect lower accuracy and more false alarms there.</p>
+<div class="g4" style="margin-top:20px">
+<div><div class="n">92.8%</div>of anomalous windows caught by Combined</div>
+<div><div class="n">0.5%</div>of normal windows wrongly flagged</div>
+<div><div class="n">159 of 162</div>attacks caught by the live monitor</div>
+<div><div class="n">1.4 s</div>median time to a live alert, with 2.2 false alerts per hour</div></div>
+<h3 style="margin-top:36px">Windows caught for each of the 18 anomaly types</h3>
+<small>Combined model, 2-second windows. The three weakest are highlighted.</small>
+<div class="bars" id="bars"></div></div></section>
+
+<section class="band"><div class="in"><h2>What it cannot do</h2><div class="g2">
+<ul><li>It reports only. It never blocks traffic.</li><li>It cannot see attacks hidden in message content, such as SQL injection, or inside encryption.</li><li>Very slow attacks can look normal within one window.</li></ul>
+<ul><li>The live monitor sees this computer's traffic and broadcasts, not traffic between other devices.</li><li>Before learning a real Wi-Fi network, every check on it was a false alarm. After 5 minutes of learning there was still about one alert a minute, so an hour is recommended.</li><li>A pretrained BERT model, included as a second opinion, recognized none of the simulated attack packets. That is why the project trains its own models.</li></ul>
+</div></div></section>
+
+<section class="band"><div class="in"><h2>How it is built</h2><div class="g3">
+<div><h3>Backend</h3><p>Python with FastAPI. dpkt reads packets, scikit-learn and PyTorch provide the models.</p></div>
+<div><h3>Frontend</h3><p>React and TypeScript, built with Vite and served by the same local server.</p></div>
+<div><h3>Data</h3><p>The project creates its own example network recordings, with attacks mixed in at known times, to train and test the models. It can also import the public CIC-IDS2017 dataset, but these results do not use it.</p></div>
+</div><p class="s">Captures are processed on this computer. Only monitor networks you own or have permission to monitor.</p></div></section>
+<script>{
+const d=[["SYN flood",97],["Port scan",100],["UDP flood",100],["ICMP flood",98],["HTTP flood",91],["Fragment flood",71],["DNS amplification",100],["Host sweep",96],["SSH brute force",68],["Slowloris",91],["DNS tunnel",100],["Data exfiltration",84],["ARP spoofing",100],["LAND attack",100],["RST injection",100],["Retransmission storm",80],["Broadcast storm",100],["Zero-window stall",98]].sort((a,b)=>b[1]-a[1]);
+document.getElementById('bars').innerHTML=d.map(([n,v])=>'<div class="r'+(v<=80?' w':'')+'"><span>'+n+'</span><span><i style="width:'+v+'%"></i></span><b>'+v+'%</b></div>').join('');
+}</script></body></html>
