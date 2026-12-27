@@ -18,11 +18,20 @@ Then open http://127.0.0.1:8000. The first start generates the training captures
 `start-background.bat` starts it without a window, and `stop.bat` ends it. To start it with Windows, press Win+R, open
 `shell:startup`, and put a shortcut to `start-background.bat` there, with `quiet` added after the path.
 
+### Desktop app
+
+`build-desktop.bat` builds `dist\AnomalyNet\AnomalyNet.exe`: the same program in a window of its own, with a taskbar
+button. It needs no Python or Node.js on the computer that runs it. Keep the whole `dist\AnomalyNet` folder together.
+Closing the window also ends the live monitor; minimize it to keep watching.
+Its data is separate from `backend/data`: it is in `%LOCALAPPDATA%\AnomalyNet\data`. To use the pretrained BERT or
+CIC-IDS2017 there, copy the `bert` or `cic` folder from `backend/data` into it.
+The window is made in `backend/desktop.py`, and `.venv\Scripts\python desktop.py` starts it without building.
+
 For frontend development, keep the backend running and use `npm run dev` in `frontend`.
 After changing the frontend, run `npm run build` there.
 
 Tests: `.venv\Scripts\python -m pytest` in `backend`.
-Comparison table in the terminal: `.venv\Scripts\python report.py --hide retransmission_storm`.
+Comparison table in the terminal: `.venv\Scripts\python compare_models.py --hide retransmission_storm`.
 Full evaluation on fresh captures (about five minutes): `.venv\Scripts\python evaluate.py`, which writes `docs/EVALUATION.md`.
 
 ## Live monitor
@@ -107,7 +116,7 @@ Results: `docs/EVALUATION.md`.
 (Apache 2.0), which its author trained on CIC-IDS2017 and UNSW-NB15. Download it once (263 MB):
 
     cd backend
-    .venv\Scripts\python -m anomalynet.pretrained
+    .venv\Scripts\python -m anomalynet.ml_models.pretrained_bert
 
 - It reads single TCP packets that carry data, so it cannot judge SYN floods, scans, UDP, ICMP or ARP.
 - It needs about 0.2 s per packet, so it reads at most 16 packets of a window and is not part of the live monitor.
@@ -118,14 +127,14 @@ Results: `docs/EVALUATION.md`.
 
 ## Data, and its limits
 
-**Generated traffic.** `backend/anomalynet/synth.py` writes labeled PCAP files. Training and test captures use
+**Generated traffic.** `backend/anomalynet/traffic_generator.py` writes labeled PCAP files. Training and test captures use
 different seeds, but the same generator, so real traffic will be harder.
 
 **CIC-IDS2017.** The public dataset (52 GB of PCAPs) can be imported in slices, about 2.6 GB of transfer:
 
     cd backend
-    .venv\Scripts\python -m anomalynet.cic                      (from the Hugging Face mirror bencorn/CICIDS2017)
-    .venv\Scripts\python -m anomalynet.cic --folder D:\cic2017   (from day files you already have)
+    .venv\Scripts\python -m anomalynet.cic_dataset                      (from the Hugging Face mirror bencorn/CICIDS2017)
+    .venv\Scripts\python -m anomalynet.cic_dataset --folder D:\cic2017   (from day files you already have)
 
 An interrupted import continues where it stopped. Restart AnomalyNet afterwards, then choose the dataset under
 "Train on" and "Test on". Labels follow the attack schedule of the dataset's authors (addresses and times). Of every
@@ -143,16 +152,43 @@ Only capture traffic on networks you own or have permission to monitor.
 
 ## Files
 
-| Path | Purpose |
+### Where is each model?
+
+Every model has its own file in `backend/anomalynet/ml_models/`:
+
+| Model | File |
 |---|---|
-| `backend/anomalynet/capture.py` | PCAP reader and TCP state tracking |
-| `backend/anomalynet/features.py` | packet and window features |
-| `backend/anomalynet/synth.py` | labeled traffic generator |
-| `backend/anomalynet/cic.py` | CIC-IDS2017 import |
-| `backend/anomalynet/models.py` | the models, their common score, explanations |
-| `backend/anomalynet/nets.py` | PyTorch neural networks |
-| `backend/anomalynet/pretrained.py` | pretrained BERT: download, packet conversion, answers |
-| `backend/anomalynet/training.py` | training, alert lines, evaluation |
-| `backend/anomalynet/service.py`, `api.py` | captures, caching, HTTP API |
-| `backend/anomalynet/live.py`, `sources.py`, `notify.py` | background monitor, network adapters and replay, notifications |
-| `frontend/src/` | React interface |
+| Isolation Forest | `isolation_forest.py` |
+| Local Outlier Factor | `local_outlier_factor.py` |
+| One-Class SVM | `one_class_svm.py` |
+| Z-score baseline | `z_score.py` |
+| Autoencoder | `autoencoder.py` |
+| Variational Autoencoder | `variational_autoencoder.py` |
+| Deep SVDD | `deep_svdd.py` |
+| Random Forest | `random_forest.py` |
+| Logistic Regression | `logistic_regression.py` |
+| Neural Network | `neural_network.py` |
+| Combined (default) | `combined.py` |
+| Names the attack type ("Looks like") | `attack_type_classifier.py` |
+| Pretrained BERT (second opinion) | `pretrained_bert.py` |
+
+`model_list.py` lists them all. `shared/` holds what several models need: `scoring.py` (scaling, alert line,
+explanations), `pytorch_base.py` (the PyTorch training loop) and `model_info.py`.
+
+### Everything else, in the order the data flows
+
+| File in `backend/anomalynet/` | Purpose |
+|---|---|
+| `traffic_generator.py` | makes labeled example traffic |
+| `cic_dataset.py` | imports the public CIC-IDS2017 dataset |
+| `pcap_reader.py` | reads packets and follows TCP connections |
+| `features.py` | turns packets into packet and window features |
+| `train_models.py` | trains the models, sets alert lines, measures results |
+| `workbench.py` | holds captures and trained models, analyzes captures |
+| `packet_table.py` | the packet list shown under an alert |
+| `live_monitor.py` | background monitor |
+| `packet_sources.py` | network adapters (Npcap) and real-time replay |
+| `windows_notification.py` | Windows notifications |
+| `api.py` | the web addresses that the page calls |
+
+The page itself is in `frontend/src/`: `Live.tsx`, `Analyze.tsx` and `Models.tsx` are its three tabs.

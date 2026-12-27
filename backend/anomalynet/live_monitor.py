@@ -3,6 +3,9 @@
 Every quarter window the last `size` seconds are turned into the same 39 features the models were
 trained on, and scored. One loud window is not enough for an alert: checked twice a second, even a
 1 % false-alarm rate would ring all day. RULES says how many checks in a row must be over which line.
+
+Run       one monitoring session: learn (optional) -> watch -> score -> open and close alerts
+Monitor   starts and stops sessions, stores alerts and settings, sends notifications
 """
 from __future__ import annotations
 
@@ -16,13 +19,14 @@ from collections import Counter, OrderedDict, deque
 
 import numpy as np
 
-from . import sources, synth
-from .capture import MAX_PACKETS, NUMERIC, CaptureError, Parser, read_capture, to_capture
+from . import packet_sources, traffic_generator
+from .pcap_reader import MAX_PACKETS, NUMERIC, CaptureError, Parser, read_capture, to_capture
 from .features import window_bounds, window_features
-from .models import MODELS
-from .notify import toast
-from .service import ATTACKS, DEMOS, NotFound, Workbench
-from .sources import SourceEnded, SourceLost
+from .ml_models.model_list import MODELS
+from .windows_notification import toast
+from .packet_table import packet_table
+from .workbench import ATTACKS, DEMOS, NotFound, Workbench
+from .packet_sources import SourceEnded, SourceLost
 
 log = logging.getLogger("anomalynet.live")
 
@@ -132,18 +136,22 @@ class Run:
 
     # --- watching -------------------------------------------------------------
     def _watch(self, src):
+        """The main loop: read new packets, keep the latest ones, and score them every quarter window."""
         self.phase, self.message = "watching", ""
         size, hop = self.size, self.size / 4
         need, line = RULES[self.sensitivity]
         parser = Parser(src.linktype)
-        ring: deque = deque(maxlen=MAX_WINDOW)
-        last_ts = due = None
-        seen_at = 0.0
-        streak = number = 0
-        inject_from = None
-        tidy = time.monotonic() + 60
+        ring: deque = deque(maxlen=MAX_WINDOW)  # the latest packets; old ones fall out
+        last_ts = None              # time of the newest packet
+        due = None                  # time of the next check
+        seen_at = 0.0               # our own clock when the newest packet came
+        streak = 0                  # suspicious checks in a row
+        number = 0                  # packets counted so far
+        inject_from = None          # start of a simulated attack
+        tidy = time.monotonic() + 60  # next clean-up
 
         while not self.halt.is_set():
+            # 1. Read and parse the packets that arrived.
             batch = src.read()
             mono = time.monotonic()
             fresh = []
@@ -169,6 +177,7 @@ class Run:
             if due is None:
                 continue
 
+            # 2. Add simulated packets, if an attack is being injected, and keep everything in the ring.
             # Packet time, carried on by our own clock while the network is silent.
             now = last_ts + (mono - seen_at) * src.speed - SETTLE
             if self.injected:
@@ -180,6 +189,7 @@ class Run:
             for (row, a, b), k in fresh:
                 ts = max(row[0], ring[-1][0][0][0]) if ring else row[0]
                 ring.append((((ts, *row[1:]), a, b), k))
+            # 3. Score the last window at every check that is due.
             if now >= due:
                 n = math.floor((now - due) / hop) + 1
                 ends = due + hop * np.arange(max(0, n - 40), n)  # after a long pause, only the latest checks
@@ -193,6 +203,7 @@ class Run:
                                          "pps": 0 if cap is None else len(cap) / size})
                 while ring and ring[0][0][0][0] <= due - size - hop:
                     ring.popleft()
+            # 4. Once a minute, forget connections that went silent.
             if mono > tidy:
                 tidy = mono + 60
                 crowded = len(parser.last_seen) > 200_000  # a flood with random senders
@@ -234,6 +245,7 @@ class Run:
 
     # --- alerts -----------------------------------------------------------------
     def _judge(self, hit, confirmed, score, cap, at):
+        """Open, update or close alerts after one check. confirmed: enough suspicious checks in a row."""
         for a in self.open:
             a["calm"] += 1
         if hit and (self.open or confirmed):
@@ -281,6 +293,7 @@ class Run:
         return alert
 
     def _describe(self, rec, x, cap):
+        """Store why this window is unusual: the top features, the busiest hosts and the packets."""
         e = self.exp
         effect = self.det.explain(x, e.typical)
         rec["features"] = [
@@ -288,7 +301,7 @@ class Run:
              "typical": float(e.typical[j]), "low": float(e.low[j]), "high": float(e.high[j]), "effect": float(effect[j])}
             for j in np.argsort(-effect)[:6] for f in [e.feats[j]]]
         rec["sender"], rec["target"] = _top(cap.src), _top(cap.dst)
-        rec["packets"] = Workbench._packets(cap, 0, min(len(cap), 100), 0, len(cap))
+        rec["packets"] = packet_table(cap, 0, min(len(cap), 100), 0, len(cap))
         rec["packet_total"] = len(cap)
 
     def _close_alerts(self, everything=False):
@@ -313,8 +326,8 @@ class Monitor:
     # --- sources ----------------------------------------------------------------
     def sources(self) -> dict:
         return {
-            "npcap": sources.npcap_installed(),
-            "adapters": sources.adapters(),
+            "npcap": packet_sources.npcap_installed(),
+            "adapters": packet_sources.adapters(),
             "replays": [{"id": "replay:" + k, "title": t, "about": a} for k, (t, a) in DEMOS.items()],
             "learned": self._read(self.learned_path),
         }
@@ -322,8 +335,8 @@ class Monitor:
     def open_source(self, source: str, speed: float):
         kind, _, name = source.partition(":")
         if kind == "replay":
-            return sources.Replay(self.bench.pcap_path(name).read_bytes(), speed)
-        return sources.Adapter(name)
+            return packet_sources.Replay(self.bench.pcap_path(name).read_bytes(), speed)
+        return packet_sources.Adapter(name)
 
     def _title(self, source: str) -> str:
         s = self.sources()
@@ -368,7 +381,7 @@ class Monitor:
 
     def inject(self, kind: str, strength: float) -> dict:
         """Mix a simulated attack into the packets being watched. Nothing is sent over the network."""
-        if kind not in synth.ATTACKS:
+        if kind not in traffic_generator.ATTACKS:
             raise ValueError("Unknown attack type.")
         with self.lock:
             run = self.run
@@ -376,7 +389,7 @@ class Monitor:
                 raise ValueError("Start watching first, then inject an attack.")
             if run.injected:
                 raise ValueError("The previous simulated attack is still running.")
-            data, labels = synth.mixed(time.time_ns() % 2**31, [kind], 1, dur=(8, 10), gap=(1, 2), strength=strength)
+            data, labels = traffic_generator.mixed(time.time_ns() % 2**31, [kind], 1, dur=(8, 10), gap=(1, 2), strength=strength)
             cap = read_capture(data, "injected", labels)
             rows = np.column_stack([cap.cols[c] for c in NUMERIC])
             picked = np.flatnonzero(cap.labels == kind)

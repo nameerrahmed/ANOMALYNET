@@ -2,8 +2,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from anomalynet.api import app, bench
-from anomalynet.capture import read_capture
-from anomalynet.synth import ATTACKS, mixed
+from anomalynet.pcap_reader import read_capture
+from anomalynet.traffic_generator import ATTACKS, mixed
 
 api = TestClient(app)
 
@@ -57,7 +57,7 @@ def test_upload_analyze_and_use_as_baseline(exp):
 
 def test_holdout_attack_is_not_a_possible_guess():
     e = api.post("/api/train", json={"holdout": "syn_flood", "models": ["rf"]}).json()
-    assert "syn_flood" not in bench.experiments[e["id"]].namer.classes_
+    assert "syn_flood" not in bench.experiments[e["id"]].type_classifier.classes_
     assert "syn_flood" in e["results"][0]["per_attack"]
 
 

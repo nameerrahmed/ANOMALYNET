@@ -6,11 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from anomalynet import api as api_module
-from anomalynet import sources, synth
-from anomalynet.capture import Parser, read_capture
-from anomalynet.live import Monitor
-from anomalynet.service import Workbench
-from anomalynet.sources import SourceLost
+from anomalynet import packet_sources, traffic_generator
+from anomalynet.pcap_reader import Parser, read_capture
+from anomalynet.live_monitor import Monitor
+from anomalynet.workbench import Workbench
+from anomalynet.packet_sources import SourceLost
 from evaluate_live import Instant
 
 api = TestClient(api_module.app)
@@ -45,7 +45,7 @@ def wait(check, seconds=120):
 
 
 def test_alerts_open_soon_and_name_the_attack(monitor):
-    data, labels = synth.mixed(4711, ["port_scan", "syn_flood", "arp_spoof"], 1, strength=0.8, gap=(15, 20))
+    data, labels = traffic_generator.mixed(4711, ["port_scan", "syn_flood", "arp_spoof"], 1, strength=0.8, gap=(15, 20))
     cap = read_capture(data, "x", labels)
     alerts = play(monitor, data)
     for kind in ("port_scan", "syn_flood", "arp_spoof"):
@@ -58,7 +58,7 @@ def test_alerts_open_soon_and_name_the_attack(monitor):
 
 
 def test_quiet_traffic_stays_quiet(monitor):
-    assert len(play(monitor, synth.normal(4712, 1200)[0])) <= 2
+    assert len(play(monitor, traffic_generator.normal(4712, 1200)[0])) <= 2
 
 
 def test_alerts_survive_a_restart_and_a_broken_line(monitor, tmp_path):
@@ -77,7 +77,7 @@ class Fake:
     linktype, speed = 1, 1.0
 
     def __init__(self, fail_after=None, burst=1):
-        self.src, self.left, self.burst = Instant(synth.normal(5, 900)[0]), fail_after, burst
+        self.src, self.left, self.burst = Instant(traffic_generator.normal(5, 900)[0]), fail_after, burst
 
     def read(self):
         if self.left is not None:
@@ -100,8 +100,8 @@ class Fake:
 def test_injected_attack_is_found_and_marked(monitor):
     with pytest.raises(ValueError, match="Start watching"):
         monitor.inject("port_scan", 0.8)
-    data = synth.normal(4713, 90)[0]
-    monitor.open_source = lambda *_: sources.Replay(data, 2)
+    data = traffic_generator.normal(4713, 90)[0]
+    monitor.open_source = lambda *_: packet_sources.Replay(data, 2)
     monitor.start("replay:demo-normal", notify=False)
     wait(lambda: monitor.status()["phase"] == "watching" and monitor.status()["checks"] > 4)
     with pytest.raises(ValueError, match="Unknown"):
@@ -117,7 +117,7 @@ def test_injected_attack_is_found_and_marked(monitor):
 
 
 def test_reconnects_when_the_adapter_disappears(monitor, monkeypatch):
-    monkeypatch.setattr("anomalynet.live.RETRY", 0.3)
+    monkeypatch.setattr("anomalynet.live_monitor.RETRY", 0.3)
     opened = []
 
     def opener(*_):
@@ -172,7 +172,7 @@ def test_resumes_after_restart_only_if_active(monitor):
 
 def test_a_long_run_forgets_old_connections():
     p = Parser(1)
-    src = Instant(synth.normal(6, 300)[0])
+    src = Instant(traffic_generator.normal(6, 300)[0])
     last = 0
     for part in src.slices[::-1]:
         for ts, buf in part:
@@ -246,13 +246,13 @@ class FakePcap:
         if f is None:
             return -1
         self.keep = C.create_string_buffer(f, len(f))
-        self.head = sources._Header(sources._Timeval(100, 500000), len(f), len(f))
-        C.cast(head, C.POINTER(C.POINTER(sources._Header)))[0] = C.pointer(self.head)
+        self.head = packet_sources._Header(packet_sources._Timeval(100, 500000), len(f), len(f))
+        C.cast(head, C.POINTER(C.POINTER(packet_sources._Header)))[0] = C.pointer(self.head)
         C.cast(data, C.POINTER(C.c_void_p))[0] = C.addressof(self.keep)
         return 1
 
     def pcap_stats(self, h, st):
-        C.cast(st, C.POINTER(sources._Stat)).contents.drop = 7
+        C.cast(st, C.POINTER(packet_sources._Stat)).contents.drop = 7
         return 0
 
     def pcap_close(self, h):
@@ -264,8 +264,8 @@ class FakePcap:
 
 def test_adapter_reads_through_the_pcap_interface(monkeypatch):
     lib = FakePcap([b"\0" * 60, b"\1" * 70, None])
-    monkeypatch.setattr(sources, "_load", lambda: lib)
-    a = sources.Adapter("x")
+    monkeypatch.setattr(packet_sources, "_load", lambda: lib)
+    a = packet_sources.Adapter("x")
     with pytest.raises(SourceLost, match="access denied"):
         a.read()
     lib.frames = [b"\0" * 60, b"a\0b" * 20]
@@ -274,6 +274,6 @@ def test_adapter_reads_through_the_pcap_interface(monkeypatch):
     a.close()
     a.close()
     assert lib.closed == 1
-    monkeypatch.setattr(sources, "_load", lambda: FakePcap([], activate=-8))
+    monkeypatch.setattr(packet_sources, "_load", lambda: FakePcap([], activate=-8))
     with pytest.raises(SourceLost, match="could not be opened"):
-        sources.Adapter("x")
+        packet_sources.Adapter("x")

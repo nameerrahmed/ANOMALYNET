@@ -7,19 +7,19 @@ from pathlib import Path
 
 import numpy as np
 
-from anomalynet import synth
-from anomalynet.capture import read_capture
+from anomalynet import traffic_generator
+from anomalynet.pcap_reader import read_capture
 from anomalynet.features import window_bounds, window_features, window_labels
-from anomalynet.models import MODELS
-from anomalynet.service import Workbench
+from anomalynet.ml_models.model_list import MODELS
+from anomalynet.workbench import Workbench
 
 SEEDS = (1001, 1002, 1003, 1004, 1005)
-KINDS = list(synth.ATTACKS)
+KINDS = list(traffic_generator.ATTACKS)
 bench = Workbench()
 fresh = []
 for s in SEEDS:
-    caps = [read_capture(*(lambda p, l: (p, "x", l, None))(*synth.mixed(s, KINDS, 2))),
-            read_capture(*(lambda p, l: (p, "x", l, None))(*synth.normal(s + 50, 900)))]
+    caps = [read_capture(*(lambda p, l: (p, "x", l, None))(*traffic_generator.mixed(s, KINDS, 2))),
+            read_capture(*(lambda p, l: (p, "x", l, None))(*traffic_generator.normal(s + 50, 900)))]
     fresh.append(caps)
 
 
@@ -75,7 +75,7 @@ for k in KINDS:
     e = fit(models=("rf", "combined"), hide=k)
     v = [(d.score(at[:, x.columns]) > 1).mean() for x, d in
          ((base, base.detectors["combined"]), (e, e.detectors["combined"]), (base, base.detectors["rf"]), (e, e.detectors["rf"]))]
-    lines.append(f"| {synth.ATTACKS[k]} | {len(at)} | " + " | ".join(f"{a:.0%}" for a in v) + " |")
+    lines.append(f"| {traffic_generator.ATTACKS[k]} | {len(at)} | " + " | ".join(f"{a:.0%}" for a in v) + " |")
 right = [g for g, _ in base.guess(X[y != "normal"][:, base.columns])]
 lines += ["", f"The type shown next to an alert is right for {np.mean(np.array(right) == y[y != 'normal']):.1%} of anomaly windows.", "",
           "These numbers describe simulated traffic made by the same generator as the training data. They do not predict results on a real network."]

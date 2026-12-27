@@ -66,9 +66,9 @@ export function Live({ meta, live, onLive }: { meta: Meta; live: State; onLive: 
         {active ? <>
           <p className="sub"><b>{live.title}</b><br />
             Last {live.size} s checked every {live.size! / 4} s. {SENSITIVITY[live.sensitivity!].text} sensitivity. Notifications {live.notify ? 'on' : 'off'}.</p>
-          <p className="note">It keeps watching when this page is closed. Stop it to change these settings.</p>
+          <p className="note">It keeps watching for as long as AnomalyNet is running. Stop it to change these settings.</p>
         </> : <>
-        <p className="note">Runs in the AnomalyNet server, so it keeps watching when this page is closed.</p>
+        <p className="note">It keeps watching for as long as AnomalyNet is running, also while the window is minimized.</p>
         <label className="field"><span>Watch</span>
           <select value={source} disabled={!sources} onChange={(e) => { setSource(e.target.value); setLearn(0) }}>
             {sources && sources.adapters.length > 0 && (

@@ -1,5 +1,10 @@
 """PCAP preprocessing: raw frames -> one compact record per packet.
 
+read_capture()   reads a whole file
+Parser           handles one packet at a time, also for the live monitor
+TcpTracker       remembers TCP connections, to find retransmissions and duplicate ACKs
+Capture          the result: one array per field
+
 Only the fields the feature extractors need are kept. TCP state (retransmissions,
 duplicate ACKs, out-of-order segments) is tracked per flow while reading.
 """
@@ -18,6 +23,7 @@ MAX_PACKETS = 400_000
 FIN, SYN, RST, PSH, ACK, URG = 1, 2, 4, 8, 16, 32
 SEQ = 1 << 32
 
+# The number columns of a Capture. 0/1 columns answer a question, for example retrans: was this sent before?
 NUMERIC = [
     "ts", "length", "payload", "ttl", "proto", "sport", "dport", "flags", "win",
     "retrans", "dupack", "ooo", "flow_gap", "entropy", "qname_len",
@@ -133,7 +139,8 @@ def _ip(raw: bytes, cache: dict) -> str:
     return s
 
 
-def _network_layer(linktype: int, buf: bytes):
+def network_layer(linktype: int, buf: bytes):
+    """Unpack the outer frame and return the IP or ARP packet inside. The link type says what the outer frame is."""
     if linktype == dpkt.pcap.DLT_EN10MB:
         return dpkt.ethernet.Ethernet(buf).data
     if linktype in (12, 14, 101, 228, 229):  # raw IP
@@ -201,78 +208,93 @@ class Parser:
     def add(self, ts: float, buf: bytes):
         """(row, source, destination), or None for frames that are not IP or ARP."""
         try:
-            net = _network_layer(self.linktype, buf)
+            net = network_layer(self.linktype, buf)
         except CaptureError:
             raise
         except Exception:
             self.skipped += 1
             return None
 
-        length, payload, ttl, proto = len(buf), 0, 0, 0
-        sport = dport = flags = win = 0
-        retrans = dup = ooo = qname = arp_reply = arp_conflict = 0
-        frag = unasked = land = bcast = stray = 0
-        ent = 0.0
-
+        r = dict.fromkeys(NUMERIC, 0)  # the record of this packet; everything not set below stays 0
+        r["ts"], r["length"] = ts, len(buf)
         if isinstance(net, dpkt.arp.ARP):
-            proto = -1
-            src, dst = _ip(net.spa, self.ips), _ip(net.tpa, self.ips)
-            arp_reply = int(net.op == dpkt.arp.ARP_OP_REPLY)
-            if net.spa != b"\0\0\0\0":
-                owner = self.arp_owner.setdefault(net.spa, [net.sha, ts])
-                arp_conflict = int(owner[0] != net.sha)
-                if not arp_conflict:
-                    owner[1] = ts
+            src, dst = self._read_arp(net, ts, r)
         elif isinstance(net, (dpkt.ip.IP, dpkt.ip6.IP6)):
-            v4 = isinstance(net, dpkt.ip.IP)
-            src, dst = _ip(net.src, self.ips), _ip(net.dst, self.ips)
-            proto, ttl = (net.p, net.ttl) if v4 else (net.nxt, net.hlim)
-            seg = net.data
-            land = int(net.src == net.dst and net.src[0] != 127)
-            if v4:
-                length = max(length, net.len + 14)
-                frag = int(bool(net.mf) or net.offset > 0)
-                bcast = int(net.dst[3] == 255 or net.dst[0] >= 224)
-            else:
-                bcast = int(net.dst[0] == 0xFF)
-            if isinstance(seg, dpkt.tcp.TCP):
-                proto = 6
-                sport, dport, flags, win = seg.sport, seg.dport, seg.flags & 0x3F, seg.win
-                # Header lengths, not captured bytes, so a short snaplen is harmless.
-                payload = max(0, net.len - net.hl * 4 - seg.off * 4) if v4 and net.len else len(seg.data)
-                here, back = (src, sport, dst, dport), (dst, dport, src, sport)
-                stray = int(bool(flags & RST) and here not in self.tracker.dirs and back not in self.tracker.dirs)
-                retrans, dup, ooo = self.tracker.update(
-                    here, back,
-                    seg.seq, seg.ack, flags, win, payload)
-                ent = _entropy(seg.data)
-            elif isinstance(seg, dpkt.udp.UDP):
-                proto = 17
-                sport, dport = seg.sport, seg.dport
-                payload = max(0, seg.ulen - 8)
-                ent = _entropy(bytes(seg.data))
-                if 53 in (sport, dport):
-                    try:
-                        qd = dpkt.dns.DNS(bytes(seg.data)).qd
-                        qname = len(qd[0].name) if qd else 0
-                    except Exception:
-                        qname = 0
-            else:
-                payload = max(0, net.len - net.hl * 4) if v4 and net.len else len(bytes(seg))
-                if proto == 58:
-                    proto = 1  # ICMPv6 is treated like ICMP
+            src, dst = self._read_ip(net, r)
         else:
             self.skipped += 1
             return None
+        self._compare_with_earlier(src, dst, r)
+        return tuple(r.values()), src, dst  # in the order of NUMERIC
 
-        key = (src, sport, dst, dport, proto)
-        if proto == 17 and 0 < sport < 1024 and sport not in (67, 68) and dport != sport and not bcast:
-            unasked = int((dst, dport, src, sport, 17) not in self.last_seen)
-        gap = ts - self.last_seen.get(key, ts)
-        self.last_seen[key] = ts
-        return (ts, length, payload, ttl, proto, sport, dport, flags, win, retrans,
-                     dup, ooo, gap, ent, qname, arp_reply, arp_conflict,
-                     frag, unasked, land, bcast, stray), src, dst
+    def _read_arp(self, arp, ts, r):
+        r["proto"] = -1  # our own number for ARP, which is not an IP protocol
+        r["arp_reply"] = int(arp.op == dpkt.arp.ARP_OP_REPLY)
+        if arp.spa != b"\0\0\0\0":
+            # Remember which MAC address uses this IP address. A second one is a sign of ARP spoofing.
+            owner = self.arp_owner.setdefault(arp.spa, [arp.sha, ts])
+            if owner[0] != arp.sha:
+                r["arp_conflict"] = 1
+            else:
+                owner[1] = ts
+        return _ip(arp.spa, self.ips), _ip(arp.tpa, self.ips)
+
+    def _read_ip(self, ip, r):
+        v4 = isinstance(ip, dpkt.ip.IP)
+        src, dst = _ip(ip.src, self.ips), _ip(ip.dst, self.ips)
+        r["proto"], r["ttl"] = (ip.p, ip.ttl) if v4 else (ip.nxt, ip.hlim)
+        r["land"] = int(ip.src == ip.dst and ip.src[0] != 127)
+        if v4:
+            r["length"] = max(r["length"], ip.len + 14)
+            r["frag"] = int(bool(ip.mf) or ip.offset > 0)
+            r["bcast"] = int(ip.dst[3] == 255 or ip.dst[0] >= 224)
+        else:
+            r["bcast"] = int(ip.dst[0] == 0xFF)
+
+        # Header lengths, not captured bytes, so a capture that cut its packets short is harmless.
+        length_known = v4 and ip.len
+        inside = ip.data
+        if isinstance(inside, dpkt.tcp.TCP):
+            r["payload"] = max(0, ip.len - ip.hl * 4 - inside.off * 4) if length_known else len(inside.data)
+            self._read_tcp(inside, src, dst, r)
+        elif isinstance(inside, dpkt.udp.UDP):
+            self._read_udp(inside, r)
+        else:
+            r["payload"] = max(0, ip.len - ip.hl * 4) if length_known else len(bytes(inside))
+            if r["proto"] == 58:
+                r["proto"] = 1  # ICMPv6 is treated like ICMP
+        return src, dst
+
+    def _read_tcp(self, tcp, src, dst, r):
+        flags = tcp.flags & 0x3F
+        r["proto"], r["sport"], r["dport"], r["flags"], r["win"] = 6, tcp.sport, tcp.dport, flags, tcp.win
+        there, back = (src, tcp.sport, dst, tcp.dport), (dst, tcp.dport, src, tcp.sport)
+        known = there in self.tracker.dirs or back in self.tracker.dirs
+        r["stray_rst"] = int(bool(flags & RST) and not known)
+        r["retrans"], r["dupack"], r["ooo"] = self.tracker.update(
+            there, back, tcp.seq, tcp.ack, flags, tcp.win, r["payload"])
+        r["entropy"] = _entropy(tcp.data)
+
+    def _read_udp(self, udp, r):
+        r["proto"], r["sport"], r["dport"] = 17, udp.sport, udp.dport
+        r["payload"] = max(0, udp.ulen - 8)
+        r["entropy"] = _entropy(bytes(udp.data))
+        if 53 in (udp.sport, udp.dport):
+            try:
+                questions = dpkt.dns.DNS(bytes(udp.data)).qd
+                r["qname_len"] = len(questions[0].name) if questions else 0
+            except Exception:
+                pass  # not a readable DNS message
+
+    def _compare_with_earlier(self, src, dst, r):
+        """The time since the last packet of this flow, and whether a UDP reply was ever asked for."""
+        ts, proto, sport, dport = r["ts"], r["proto"], r["sport"], r["dport"]
+        reply_from_service = proto == 17 and 0 < sport < 1024 and sport not in (67, 68) and dport != sport
+        if reply_from_service and not r["bcast"]:
+            r["unasked"] = int((dst, dport, src, sport, 17) not in self.last_seen)
+        flow = (src, sport, dst, dport, proto)
+        r["flow_gap"] = ts - self.last_seen.get(flow, ts)
+        self.last_seen[flow] = ts
 
 
 def to_capture(name: str, rows, srcs, dsts, frames, skipped=0) -> Capture:

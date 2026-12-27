@@ -1,4 +1,9 @@
-"""Packet-level and window-level features, shared by training and analysis."""
+"""Turns packets into features: the numbers that the models look at.
+
+PACKET / packet_features()   25 features for every single packet
+WINDOW / window_features()   39 features for every time window or group of packets
+window_labels()              the known attack name of every window, for training and testing
+"""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -6,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .capture import ACK, FIN, PSH, RST, SYN, URG, Capture
+from .pcap_reader import ACK, FIN, PSH, RST, SYN, URG, Capture
 
 
 # A capture on the sending or receiving computer shows merged packets of up to 64 KB, because the
@@ -141,11 +146,6 @@ def window_bounds(cap: Capture, mode: str, size: float) -> list[tuple[int, int]]
     return [(a, b) for a, b in zip(edges, edges[1:]) if b - a >= 5]
 
 
-def syn_like(flags, proto):
-    tcp = proto == 6
-    return tcp & ((flags & (SYN | ACK)) == SYN) | _bad_flags(flags, tcp)
-
-
 def _most(keys) -> int:
     """How often the most frequent key occurs."""
     return max(Counter(keys).values(), default=0)
@@ -174,83 +174,105 @@ def _worst_retrans(flows, repeated) -> float:
 
 
 def window_features(cap: Capture, bounds, mode: str, size: float) -> np.ndarray:
-    c = cap.cols
-    flags_all = c["flags"].astype(int)
-    out = np.zeros((len(bounds), len(WINDOW)))
-    for w, (a, b) in enumerate(bounds):
-        s = slice(a, b)
-        n = b - a
-        ts, length, proto = c["ts"][s], c["length"][s], c["proto"][s]
-        flags, dport = flags_all[s], c["dport"][s]
-        src, dst, sport = cap.src[s], cap.dst[s], c["sport"][s]
-        up = (dport > 0) & (dport < 1024) & (c["payload"][s] > 0)
-        # Anything that tries to reach a host: SYN, stealth probe, ping, ARP request, UDP to a service.
-        reach = np.flatnonzero(syn_like(flags, proto) | (proto == 1) | (up & (proto == 17))
-                               | ((proto == -1) & (c["arp_reply"][s] == 0)))
-        tiny = np.flatnonzero(up & (proto == 6) & (c["payload"][s] <= 60))
-        udp_i = np.flatnonzero((proto == 17) & (c["bcast"][s] == 0))
-        # Count windows have no fixed length, so use the time they actually span.
-        dur = size if mode == "time" else max(float(ts[-1] - ts[0]), 1e-3)
-        tcp = proto == 6
-        nt = max(int(tcp.sum()), 1)
-        syn = tcp & ((flags & (SYN | ACK)) == SYN)
-        synack = tcp & ((flags & (SYN | ACK)) == (SYN | ACK))
-        nsyn = int(syn.sum())
-        # One probe per (source, target, port): SYNs plus stealth-scan flag tricks.
-        probe = np.flatnonzero(syn | _bad_flags(flags, tcp))
-        conns = [(src[i], dst[i], int(dport[i])) for i in probe]
-        dns = (proto == 17) & (dport == 53)
-        gaps = np.diff(ts)
-        mean_gap = gaps.mean() if len(gaps) else 0.0
+    """One row with the 39 WINDOW features for every (first packet, end) pair in bounds."""
+    rows = np.zeros((len(bounds), len(WINDOW)))
+    for number, (first, end) in enumerate(bounds):
+        # Windows of a fixed number of packets have no fixed length, so use the time they actually span.
+        seconds = size if mode == "time" else max(float(cap.cols["ts"][end - 1] - cap.cols["ts"][first]), 1e-3)
+        values = _one_window(cap, slice(first, end), seconds)
+        rows[number] = [values[f.key] for f in WINDOW]
+    return rows
 
-        def flows(mask):
-            return list(zip(src[mask].tolist(), dst[mask].tolist(), dport[mask].tolist(), sport[mask].tolist()))
 
-        v = {
-            "pps": n / dur,
-            "bps": length.sum() / dur,
-            "mean_len": np.minimum(length, FULL_FRAME).mean(),
-            "std_len": np.minimum(length, FULL_FRAME).std(),
-            "tcp_share": tcp.mean(),
-            "udp_share": (proto == 17).mean(),
-            "icmp_share": (proto == 1).mean(),
-            "syn_rate": nsyn / nt,
-            # +2 keeps one or two unlucky SYNs from reading as 100 %.
-            "syn_unanswered": max(0, nsyn - int(synack.sum())) / (nsyn + 2),
-            "rst_rate": (tcp & ((flags & RST) > 0)).sum() / nt,
-            "bad_flags": _bad_flags(flags, tcp).sum() / nt,
-            "retrans_rate": c["retrans"][s].sum() / nt,
-            "dupack_rate": c["dupack"][s].sum() / nt,
-            "ooo_rate": c["ooo"][s].sum() / nt,
-            "sources": len(set(src.tolist())),
-            "max_ports": _most([(x, y) for x, y, _ in set(conns)]),
-            "max_conns": _most(conns),
-            "top_dst_share": max(np.unique(dst, return_counts=True)[1]) / n,
-            "gap_cv": gaps.std() / mean_gap if mean_gap > 0 else 0.0,
-            "dns_rate": dns.sum() / dur,
-            "qname_len": c["qname_len"][s].max(),
-            "arp_replies": c["arp_reply"][s].sum() / dur,
-            "arp_conflicts": c["arp_conflict"][s].sum() / dur,
-            "udp_ports": _most([(x, y) for x, y, _ in {(src[i], dst[i], int(dport[i])) for i in udp_i}]),
-            "hosts_tried": _most([x for x, _ in {(src[i], dst[i]) for i in reach}]),
-            "top_src_pps": max(np.unique(src, return_counts=True)[1]) / dur,
-            "upload_bps": _largest_sum(zip(src[up], dst[up], dport[up]), c["payload"][s][up]) / dur,
-            "bcast_pps": c["bcast"][s].sum() / dur,
-            "frag_rate": c["frag"][s].mean(),
-            "land": c["land"][s].mean(),
-            # Discovery protocols use TTL 1 and 255 by design, so only TCP tells.
-            "ttl_spread": _ttl_spread(src[tcp], c["ttl"][s][tcp]),
-            "zero_win": (tcp & (c["win"][s] == 0) & ((flags & (RST | SYN)) == 0) & (flags != 0)).sum() / dur,
-            "tiny_sends": _most([(src[i], dst[i], int(dport[i])) for i in tiny]),
-            "unasked_pps": c["unasked"][s].sum() / dur,
-            "parallel": _most((x, y, p) for x, y, p, _ in set(flows(up | (syn & (dport > 0))))),
-            "worst_retrans": _worst_retrans(flows(tcp), c["retrans"][s][tcp]),
-            "stray_rst": c["stray_rst"][s].sum() / dur,
-            "icmp_pps": _most(src[proto == 1].tolist()) / dur,
-            "target_syns": _most(dst[syn].tolist()) / dur,
-        }
-        out[w] = [v[f.key] for f in WINDOW]
-    return out
+def _one_window(cap: Capture, part: slice, seconds: float) -> dict[str, float]:
+    """The features of one window, by name. Lists of True/False select packets, for example is_tcp."""
+    c = {name: column[part] for name, column in cap.cols.items()}
+    src, dst, sport, dport = cap.src[part], cap.dst[part], c["sport"], c["dport"]
+    proto, payload, flags = c["proto"], c["payload"], c["flags"].astype(int)
+    packets = len(src)
+
+    # Which packet is what?
+    is_tcp, is_udp, is_icmp, is_arp = proto == 6, proto == 17, proto == 1, proto == -1
+    is_syn = is_tcp & ((flags & (SYN | ACK)) == SYN)              # asks for a connection
+    is_synack = is_tcp & ((flags & (SYN | ACK)) == (SYN | ACK))   # accepts a connection
+    is_rst = is_tcp & ((flags & RST) > 0)
+    is_dns = is_udp & (dport == 53)
+    bad_flags = _bad_flags(flags, is_tcp)
+    to_service = (dport > 0) & (dport < 1024) & (payload > 0)     # data sent to a well-known port
+    zero_window = is_tcp & (c["win"] == 0) & ((flags & (RST | SYN)) == 0) & (flags != 0)
+
+    # Sizes, counts and gaps between packets.
+    length = np.minimum(c["length"], FULL_FRAME)
+    tcp_packets = max(int(is_tcp.sum()), 1)
+    syns = int(is_syn.sum())
+    gaps = np.diff(c["ts"])
+    mean_gap = gaps.mean() if len(gaps) else 0.0
+
+    def targets(mask):
+        """(source, target, port) of the selected packets."""
+        return [(src[i], dst[i], int(dport[i])) for i in np.flatnonzero(mask)]
+
+    def connections(mask):
+        """(source, target, port, source port) of the selected packets."""
+        return list(zip(src[mask].tolist(), dst[mask].tolist(), dport[mask].tolist(), sport[mask].tolist()))
+
+    # One probe per (source, target, port): SYNs plus stealth-scan flag tricks.
+    probes = targets(is_syn | bad_flags)
+    # Anything that tries to reach a host: SYN, stealth probe, ping, ARP request, UDP to a service.
+    tries_to_reach = is_syn | bad_flags | is_icmp | (to_service & is_udp) | (is_arp & (c["arp_reply"] == 0))
+
+    return {
+        # Volume
+        "pps": packets / seconds,
+        "bps": c["length"].sum() / seconds,
+        "top_src_pps": max(np.unique(src, return_counts=True)[1]) / seconds,
+        "upload_bps": _largest_sum(zip(src[to_service], dst[to_service], dport[to_service]), payload[to_service]) / seconds,
+        "bcast_pps": c["bcast"].sum() / seconds,
+        "icmp_pps": _most(src[is_icmp].tolist()) / seconds,
+        # Packet sizes and timing
+        "mean_len": length.mean(),
+        "std_len": length.std(),
+        "gap_cv": gaps.std() / mean_gap if mean_gap > 0 else 0.0,
+        # Protocols
+        "tcp_share": is_tcp.mean(),
+        "udp_share": is_udp.mean(),
+        "icmp_share": is_icmp.mean(),
+        # TCP flags
+        "syn_rate": syns / tcp_packets,
+        # +2 keeps one or two unlucky SYNs from reading as 100 %.
+        "syn_unanswered": max(0, syns - int(is_synack.sum())) / (syns + 2),
+        "rst_rate": is_rst.sum() / tcp_packets,
+        "bad_flags": bad_flags.sum() / tcp_packets,
+        "stray_rst": c["stray_rst"].sum() / seconds,
+        # TCP health
+        "retrans_rate": c["retrans"].sum() / tcp_packets,
+        "dupack_rate": c["dupack"].sum() / tcp_packets,
+        "ooo_rate": c["ooo"].sum() / tcp_packets,
+        "worst_retrans": _worst_retrans(connections(is_tcp), c["retrans"][is_tcp]),
+        "zero_win": zero_window.sum() / seconds,
+        # Hosts and ports
+        "sources": len(set(src.tolist())),
+        "max_ports": _most([(source, target) for source, target, _ in set(probes)]),
+        "max_conns": _most(probes),
+        "top_dst_share": max(np.unique(dst, return_counts=True)[1]) / packets,
+        "udp_ports": _most([(source, target) for source, target, _ in set(targets(is_udp & (c["bcast"] == 0)))]),
+        "hosts_tried": _most([source for source, _ in {(s, d) for s, d, _ in targets(tries_to_reach)}]),
+        "tiny_sends": _most(targets(to_service & is_tcp & (payload <= 60))),
+        "parallel": _most((source, target, port) for source, target, port, _ in
+                          set(connections(to_service | (is_syn & (dport > 0))))),
+        "target_syns": _most(dst[is_syn].tolist()) / seconds,
+        # DNS and ARP
+        "dns_rate": is_dns.sum() / seconds,
+        "qname_len": c["qname_len"].max(),
+        "arp_replies": c["arp_reply"].sum() / seconds,
+        "arp_conflicts": c["arp_conflict"].sum() / seconds,
+        "unasked_pps": c["unasked"].sum() / seconds,
+        # Headers
+        "frag_rate": c["frag"].mean(),
+        "land": c["land"].mean(),
+        # Discovery protocols use TTL 1 and 255 by design, so only TCP tells.
+        "ttl_spread": _ttl_spread(src[is_tcp], c["ttl"][is_tcp]),
+    }
 
 
 def window_labels(cap: Capture, bounds) -> np.ndarray:
@@ -258,13 +280,15 @@ def window_labels(cap: Capture, bounds) -> np.ndarray:
 
     A packet label of "" means the dataset does not say for sure what the packet is.
     """
-    out = []
-    for a, b in bounds:
-        lab = cap.labels[a:b]
-        bad = lab[(lab != "normal") & (lab != "")]
-        if len(bad) < 3:
-            out.append("" if (lab != "normal").any() else "normal")
+    names = []
+    for first, end in bounds:
+        labels = cap.labels[first:end]
+        attacks = labels[(labels != "normal") & (labels != "")]
+        if len(attacks) >= 3:
+            kinds, counts = np.unique(attacks, return_counts=True)
+            names.append(str(kinds[counts.argmax()]))  # the most frequent attack
+        elif (labels != "normal").any():
+            names.append("")
         else:
-            names, counts = np.unique(bad, return_counts=True)
-            out.append(str(names[counts.argmax()]))
-    return np.array(out)
+            names.append("normal")
+    return np.array(names)

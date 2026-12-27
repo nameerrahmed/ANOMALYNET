@@ -13,7 +13,7 @@ import struct
 import dpkt
 import numpy as np
 
-from .capture import ACK, FIN, PSH, RST, SYN, URG
+from .pcap_reader import ACK, FIN, PSH, RST, SYN, URG
 
 ATTACKS = {
     "syn_flood": "SYN flood",

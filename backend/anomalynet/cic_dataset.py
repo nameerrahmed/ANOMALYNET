@@ -4,8 +4,8 @@ The five day files hold 52 GB. Only slices are needed: some normal traffic and t
 every attack, an early one for training and a later one for testing. Slices are fetched with
 HTTP range requests, or cut from day files that are already on disk:
 
-    python -m anomalynet.cic                       # fetch slices from the mirror
-    python -m anomalynet.cic --folder D:\\cic2017  # use downloaded *-WorkingHours.pcap files
+    python -m anomalynet.cic_dataset                       # fetch slices from the mirror
+    python -m anomalynet.cic_dataset --folder D:\\cic2017  # use downloaded *-WorkingHours.pcap files
 
 Labels follow the attack schedule published by the dataset's authors (attacker and victim
 addresses plus start and end times). https://www.unb.ca/cic/datasets/ids-2017.html
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .capture import Capture, build
+from .pcap_reader import Capture, build
 
 MIRROR = "https://huggingface.co/datasets/bencorn/CICIDS2017/resolve/main/pcaps/"
 FILES = {

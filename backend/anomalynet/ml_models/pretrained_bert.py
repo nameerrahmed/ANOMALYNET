@@ -1,4 +1,6 @@
-"""Second opinion from a pretrained Hugging Face model: a DistilBERT that reads single packets as text.
+"""MODEL: pretrained BERT (a second opinion, not a detector that you can choose)
+
+Second opinion from a pretrained Hugging Face model: a DistilBERT that reads single packets as text.
 
 Model: rdpahalavan/bert-network-packet-flow-header-payload (Apache 2.0), trained by its author on
 CIC-IDS2017 and UNSW-NB15. It is used as published, without any training on our traffic.
@@ -8,7 +10,7 @@ It only knows TCP packets that carry data. A packet becomes a line of numbers:
     source port, destination port, IP length, payload length, TTL, ToS, TCP header length, flags, -1,
     500 payload bytes (-1 where the payload is shorter)
 
-Download it once with:  python -m anomalynet.pretrained
+Download it once with:  python -m anomalynet.ml_models.pretrained_bert
 """
 from __future__ import annotations
 
@@ -16,17 +18,17 @@ import hashlib
 import shutil
 import threading
 import urllib.request
-from pathlib import Path
 
 import dpkt
 import numpy as np
 
-from .capture import ACK, FIN, PSH, Capture, _network_layer
+from ..paths import DATA
+from ..pcap_reader import ACK, FIN, PSH, Capture, network_layer
 
 NAME = "rdpahalavan/bert-network-packet-flow-header-payload"
 REVISION = "5ab34cc8daa62db9001c520ef6265d98d380c837"
 SHA256 = "71b8ed2ff231901109c0de64f66590ec303ab198c2d07f66e8d476ed7f878723"
-FOLDER = Path(__file__).resolve().parent.parent / "data" / "bert"
+FOLDER = DATA / "bert"  # backend/data/bert
 PAYLOAD = 500
 MAX_PACKETS = 16  # about 0.2 s each on a laptop processor
 
@@ -69,7 +71,7 @@ def _flow_rates(cap: Capture, i: int) -> tuple[int, int, int]:
 def as_text(cap: Capture, i: int, frame: bytes, linktype: int) -> str | None:
     """One packet in the model's language. None when the frame holds no TCP data."""
     try:
-        ip = _network_layer(linktype, frame)
+        ip = network_layer(linktype, frame)
         tcp = ip.data
     except Exception:
         return None
@@ -135,5 +137,5 @@ def download():
 
 if __name__ == "__main__":
     # Run the importable copy, so that the module is not loaded twice.
-    from anomalynet.pretrained import download as run
+    from anomalynet.ml_models.pretrained_bert import download as run
     run()

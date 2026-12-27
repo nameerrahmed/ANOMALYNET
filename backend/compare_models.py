@@ -1,13 +1,13 @@
 """Print the comparison table in the terminal.
 
-python report.py [--level packet] [--hide port_scan] [--train-on both] [--test-on cic]
-python report.py --unseen      hide every attack in turn and test on it
+python compare_models.py [--level packet] [--hide port_scan] [--train-on both] [--test-on cic]
+python compare_models.py --unseen      hide every attack in turn and test on it
 """
 import argparse
 import time
 
-from anomalynet.models import MODELS
-from anomalynet.service import Workbench
+from anomalynet.ml_models.model_list import MODELS
+from anomalynet.workbench import Workbench
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--level", default="window", choices=["window", "packet"])

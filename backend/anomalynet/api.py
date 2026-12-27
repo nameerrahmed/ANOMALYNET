@@ -12,15 +12,16 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import pretrained, synth
-from .capture import MAX_PACKETS, CaptureError
+from . import traffic_generator
+from .pcap_reader import MAX_PACKETS, CaptureError
 from .features import LEVELS
-from .live import Monitor
-from .models import MODELS
-from .service import ATTACKS, DEMOS, NotFound, Workbench
+from .live_monitor import Monitor
+from .ml_models import pretrained_bert
+from .ml_models.model_list import MODELS
+from .paths import DIST
+from .workbench import ATTACKS, DEMOS, NotFound, Workbench
 
 MAX_UPLOAD = 100 * 1024 * 1024
-DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 bench = Workbench()
 monitor = Monitor(bench)
@@ -84,9 +85,9 @@ def meta():
                           for f in fs] for lv, fs in LEVELS.items()},
         "models": [{"key": k, "label": m.label, "kind": m.kind, "about": m.about} for k, m in MODELS.items()],
         "attacks": ATTACKS,
-        "simulated": synth.ATTACKS,
+        "simulated": traffic_generator.ATTACKS,
         "cic": bench.has_cic(),
-        "bert": pretrained.installed(),
+        "bert": pretrained_bert.installed(),
         "limits": {"upload_mb": MAX_UPLOAD // 2**20, "packets": MAX_PACKETS},
     }
 

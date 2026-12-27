@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>AnomalyNet machine learning flow</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070f26);--ink:light-dark(#0b1f4b,#e9eefb);--soft:light-dark(#46557a,#a9b6d6);--line:light-dark(#d5dbe8,#26355f);--panel:light-dark(#eef2fa,#111d42);--hit:light-dark(#d00e58,#ff5c93)}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Red Hat Text",system-ui,sans-serif}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.15;margin:0}
+h1{font-size:clamp(32px,5vw,48px);max-width:22ch}h2{font-size:clamp(24px,3vw,31px);margin-bottom:12px}h3{font-size:18px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:75ch}ul,ol{margin:0 0 12px;padding-left:22px;max-width:75ch}li{margin-bottom:5px}
+.top{background:#0b1f4b;color:#fff;padding:48px max(5vw,16px)}.top p{font-size:18px;margin:14px 0 28px}
+.in,main{max-width:1120px;margin:auto}main{padding:0 max(16px,2vw)}section{padding:40px 0;border-bottom:1px solid var(--line)}
+.flow{list-style:none;margin:0;padding:0;max-width:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+.flow li{margin:0}.flow a{display:block;height:100%;background:#1b3370;color:#fff;text-decoration:none;padding:15px}.flow a:hover,.flow a:focus{background:#2a479a}
+.flow b{display:block;font-size:17px}.flow span{font-size:14px}.flow li:last-child a{background:#c40d52}
+.file{color:var(--soft);font-size:14px;margin-bottom:14px}code{font:14px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.ex{background:var(--panel);padding:16px 20px;margin:16px 0}.ex p:last-child{margin:0}.ex pre{margin:8px 0;font:14px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;padding:8px 14px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}.num{text-align:right}
+.hot td{font-weight:600;color:var(--hit)}.two{display:grid;grid-template-columns:1fr 1fr;gap:32px}dt{font-weight:600;margin-top:14px}dd{margin:2px 0 0;max-width:75ch}
+@media(max-width:760px){.flow{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr;gap:0}}
+@media print{.top{background:none;color:#000;padding:0}.flow a{background:#fff!important;color:#000;border:1px solid #999}section{padding:18px 0}tr,.ex{break-inside:avoid}}
+</style></head><body>
+<header class="top"><div class="in"><h1>How the machine learning in AnomalyNet works</h1>
+<p>From raw packets to an explained alert, in eight steps. One real port scan from the "Four incidents" example is followed through the steps.</p>
+<ol class="flow">
+<li><a href="#s1"><b>1. Data</b><span>Labeled traffic recordings</span></a></li>
+<li><a href="#s2"><b>2. Preprocessing</b><span>Packets become records</span></a></li>
+<li><a href="#s3"><b>3. Features</b><span>39 numbers per 2 seconds</span></a></li>
+<li><a href="#s4"><b>4. Scaling</b><span>All numbers comparable</span></a></li>
+<li><a href="#s5"><b>5. Training</b><span>10 models learn</span></a></li>
+<li><a href="#s6"><b>6. Alert line</b><span>When is it an alert?</span></a></li>
+<li><a href="#s7"><b>7. Testing</b><span>On separate recordings</span></a></li>
+<li><a href="#s8"><b>8. Prediction</b><span>Score, type and reasons</span></a></li>
+</ol></div></header><main>
+
+<section id="s1"><h2>1. Data: recordings where the answer is known</h2><p class="file">File: <code>traffic_generator.py</code></p>
+<p>A program creates network recordings (PCAP files) with normal activity and 18 kinds of attacks and faults. Every packet has a label, such as "normal" or "port_scan". Strength varies from weak to obvious, so the task is not too easy.</p>
+<div class="scroll"><table><thead><tr><th>Recording</th><th>Contents</th><th>Used for</th></tr></thead><tbody>
+<tr><td>train-normal</td><td>40 minutes of normal traffic</td><td>Learning what normal looks like, and setting alert lines</td></tr>
+<tr><td>train-mixed</td><td>Every attack 4 times, inside normal traffic</td><td>Teaching the supervised models</td></tr>
+<tr><td>test</td><td>Every attack 3 times, inside normal traffic</td><td>Measuring results only</td></tr>
+<tr><td>test-normal</td><td>10 minutes of normal traffic</td><td>Measuring false alarms only</td></tr>
+</tbody></table></div>
+<p style="margin-top:14px">Test recordings use other random seeds, so hosts, ports and attack strengths differ from training. The models never train on them.</p></section>
+
+<section id="s2"><h2>2. Preprocessing: from raw packets to clean records</h2><p class="file">File: <code>pcap_reader.py</code></p>
+<ul><li>Reads each packet and keeps only the useful fields: time, size, addresses, ports, protocol, TTL, TCP flags and window size.</li>
+<li>Skips packets that are not IP or ARP.</li>
+<li>Follows every TCP connection to find <b>retransmissions</b> (the same data sent again), <b>duplicate ACKs</b> and out-of-order packets.</li>
+<li>Marks suspicious facts, such as an IP address claimed by two MAC addresses, which is a sign of ARP spoofing.</li></ul></section>
+
+<section id="s3"><h2>3. Features: describing traffic with numbers</h2><p class="file">File: <code>features.py</code></p>
+<p>Models need numbers, not packets. Traffic is cut into windows of 2 seconds, and each window becomes one row of 39 features. Windows with fewer than 5 packets are dropped.</p>
+<div class="scroll"><table><thead><tr><th>Group</th><th>Examples</th><th>Helps to find</th></tr></thead><tbody>
+<tr><td>Volume</td><td>Packets per second, ping rate of one host</td><td>Floods, broadcast storms</td></tr>
+<tr><td>TCP flags</td><td>Share of SYN and RST packets, unanswered SYNs</td><td>SYN floods, port scans</td></tr>
+<tr><td>TCP health</td><td>Retransmission share, zero-window rate</td><td>Retransmission storms, stalled receivers</td></tr>
+<tr><td>Hosts and ports</td><td>Ports probed by one host, targets tried by one host</td><td>Port scans, host sweeps, brute force</td></tr>
+<tr><td>DNS and ARP</td><td>DNS name length, ARP conflicts</td><td>DNS tunnels, ARP spoofing</td></tr>
+</tbody></table></div>
+<p style="margin-top:14px">A window is labeled as an attack when it holds at least 3 attack packets. Windows with only 1 or 2 are unclear and are left out of training and testing. A second mode uses 25 features for each single packet.</p>
+<div class="ex"><p><b>Example.</b> The 2-second window starting at 44 s holds 180 packets. One host probed <b>91 ports</b>; normally it is 0 to 1. SYN packets are <b>53%</b> of TCP traffic; normally 0 to 5%.</p></div></section>
+
+<section id="s4"><h2>4. Scaling: making the numbers comparable</h2><p class="file">File: <code>ml_models/shared/scoring.py</code>, class <code>Scaler</code></p>
+<p>Bytes per second can be in the millions while a share is between 0 and 1. Without scaling, large numbers would dominate.</p>
+<ol><li>Features with a huge range, such as rates and counts, are put on a log scale.</li><li>The typical value (the median of normal traffic) is subtracted.</li><li>The result is divided by the usual spread of normal traffic.</li></ol>
+<p>Afterwards 0 means typical, and about 2.6 is reached by only the rarest 0.5% of normal traffic on that side. The scaler learns from normal training traffic only.</p>
+<div class="ex"><p><b>Example.</b> 91 probed ports, when 1 is typical and the spread is 0.3:</p><pre>(log(1 + 91) − log(1 + 1)) / 0.3 = 12.8</pre><p>That is far beyond 2.6, so it is very unusual.</p></div></section>
+
+<section id="s5"><h2>5. Training: ten models learn, one combines</h2><p class="file">Files: <code>train_models.py</code> and one file per model in <code>ml_models/</code></p>
+<p>With the default settings there are <b>1,196 windows</b> of normal traffic and <b>426 attack windows</b>.</p>
+<h3>Unsupervised: learn from normal traffic only</h3><p>They never see an attack. Whatever does not look normal gets a high score, so they can also find new kinds of attacks.</p>
+<div class="scroll"><table><thead><tr><th>Model</th><th>How it decides</th><th>Main settings</th></tr></thead><tbody>
+<tr><td>Isolation Forest</td><td>Random splits; rare points are separated quickly</td><td>300 trees</td></tr>
+<tr><td>Local Outlier Factor</td><td>Is the area around this point emptier than around its neighbours?</td><td>30 neighbours</td></tr>
+<tr><td>One-Class SVM</td><td>Is it outside the boundary drawn around normal traffic?</td><td>nu 0.02</td></tr>
+<tr><td>Z-score baseline</td><td>How far is the most unusual feature from normal?</td><td>Nothing to learn</td></tr>
+<tr><td>Autoencoder</td><td>How badly is the row rebuilt after a narrow middle layer?</td><td>Layers 39, 13, 39</td></tr>
+<tr><td>Variational Autoencoder</td><td>Same idea, with random noise in the middle</td><td>8 middle values, PyTorch</td></tr>
+<tr><td>Deep SVDD</td><td>How far does the network place it from the centre of normal traffic?</td><td>Layers 64, 32, 16, PyTorch</td></tr>
+</tbody></table></div>
+<h3>Supervised: learn from normal traffic and labeled attacks</h3><p>They learn the difference between the two. Attacks are rarer, so each attack row counts more during training.</p>
+<div class="scroll"><table><thead><tr><th>Model</th><th>How it decides</th><th>Main settings</th></tr></thead><tbody>
+<tr><td>Random Forest</td><td>Many decision trees vote</td><td>300 trees</td></tr>
+<tr><td>Logistic Regression</td><td>One weight per feature, added up to a probability</td><td>Up to 2,000 rounds</td></tr>
+<tr><td>Neural Network</td><td>Three layers learn the pattern of attacks</td><td>Layers 64, 32, 1, PyTorch</td></tr>
+</tbody></table></div>
+<p style="margin-top:14px">The PyTorch models train for 500 steps with 256 random rows per step, using the AdamW optimizer.</p>
+<h3>Combined: the default model</h3><p>For windows it takes the <b>highest score</b> of One-Class SVM, Local Outlier Factor, Z-score and Random Forest. One alarmed member can be enough, so it joins models that know attacks with models that only know normal traffic.</p></section>
+
+<section id="s6"><h2>6. The alert line: deciding when to raise an alarm</h2><p class="file">Files: <code>train_models.py</code> (<code>cross_validate</code>) and <code>ml_models/shared/scoring.py</code> (<code>set_line</code>)</p>
+<p>Each model gives scores in its own range, so every model needs its own limit. The target is that about 1% of normal windows cross it.</p>
+<ol><li>Normal traffic is cut into 4 consecutive blocks.</li><li>A model trains on 3 blocks and scores the fourth, which it has not seen. This is repeated until every block has been scored (4-fold cross-validation).</li><li>The line is placed where about 1% of these scores are higher.</li><li>All scores are converted to one scale: <b>0 is typical and 1 is the alert line</b>.</li></ol>
+<div class="ex"><p><b>Example.</b> For One-Class SVM, typical is −0.256 and the line is 0.336. The port scan window gets 27.984:</p><pre>(27.984 − (−0.256)) / (0.336 − (−0.256)) = 47.7</pre><p>Anything above 1 is an alert.</p></div>
+<p>Combined then gets its own line in the same way, because the highest of four scores is above 1 more often than a single score.</p></section>
+
+<section id="s7"><h2>7. Testing: how good is each model?</h2><p class="file">File: <code>train_models.py</code>, function <code>evaluate</code></p>
+<p>The test recordings give 812 windows, 319 of them attacks. Results with the default settings:</p>
+<div class="scroll"><table><thead><tr><th>Model</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">False alarms</th></tr></thead><tbody>
+<tr><td>Isolation Forest</td><td class="num">70.0%</td><td class="num">4.4%</td><td class="num">8.3%</td><td class="num">1.2%</td></tr>
+<tr><td>Local Outlier Factor</td><td class="num">98.0%</td><td class="num">92.2%</td><td class="num">95.0%</td><td class="num">1.2%</td></tr>
+<tr><td>One-Class SVM</td><td class="num">99.3%</td><td class="num">91.5%</td><td class="num">95.3%</td><td class="num">0.4%</td></tr>
+<tr><td>Z-score baseline</td><td class="num">98.0%</td><td class="num">92.2%</td><td class="num">95.0%</td><td class="num">1.2%</td></tr>
+<tr><td>Autoencoder</td><td class="num">99.0%</td><td class="num">91.5%</td><td class="num">95.1%</td><td class="num">0.6%</td></tr>
+<tr><td>Variational Autoencoder</td><td class="num">97.8%</td><td class="num">95.9%</td><td class="num">96.8%</td><td class="num">1.4%</td></tr>
+<tr><td>Deep SVDD</td><td class="num">99.3%</td><td class="num">90.0%</td><td class="num">94.4%</td><td class="num">0.4%</td></tr>
+<tr><td>Random Forest</td><td class="num">100.0%</td><td class="num">86.2%</td><td class="num">92.6%</td><td class="num">0.0%</td></tr>
+<tr><td>Logistic Regression</td><td class="num">98.9%</td><td class="num">88.1%</td><td class="num">93.2%</td><td class="num">0.6%</td></tr>
+<tr><td>Neural Network</td><td class="num">97.5%</td><td class="num">97.2%</td><td class="num">97.3%</td><td class="num">1.6%</td></tr>
+<tr class="hot"><td>Combined</td><td class="num">99.0%</td><td class="num">91.5%</td><td class="num">95.1%</td><td class="num">0.6%</td></tr>
+</tbody></table></div>
+<div class="two"><div><h3>What the numbers mean</h3><ul><li><b>Precision:</b> of all alerts, how many were real?</li><li><b>Recall:</b> of all attack windows, how many were caught?</li><li><b>F1:</b> one number that balances both.</li><li><b>False alarms:</b> share of normal windows wrongly flagged.</li></ul></div>
+<div><h3>Combined in counts</h3><div class="scroll"><table><thead><tr><th></th><th class="num">Flagged</th><th class="num">Not flagged</th></tr></thead><tbody><tr><td>Attack windows</td><td class="num">292</td><td class="num">27</td></tr><tr><td>Normal windows</td><td class="num">3</td><td class="num">490</td></tr></tbody></table></div></div></div>
+<p>The Neural Network has the best F1 here, but also more false alarms than Combined. Another evaluation on five fresh sets of recordings (<code>docs/EVALUATION.md</code>) gives slightly different numbers: Combined caught 92.8% with 0.5% false alarms.</p>
+<p><b>Important:</b> test and training traffic come from the same generator. Results on a real network will probably be worse.</p></section>
+
+<section id="s8"><h2>8. Prediction: from new traffic to an explained alert</h2><p class="file">Files: <code>workbench.py</code> for files, <code>live_monitor.py</code> for live traffic</p>
+<ol><li>New traffic goes through the same steps 2 to 4.</li><li>The chosen model gives a score. Above 1 is an alert.</li><li>A separate Random Forest (<code>attack_type_classifier.py</code>) names the most similar attack type.</li><li>The alert is explained: each feature is swapped with its typical value to see how much the score changes. A big change means an important reason.</li></ol>
+<div class="ex"><p><b>Example.</b> For the port scan window, Combined gives <b>39.4</b>. It looks like a <b>port scan</b>, with 89% of the type classifier's votes. The strongest reasons:</p>
+<div class="scroll"><table><thead><tr><th>Feature</th><th class="num">Here</th><th class="num">Usual range</th><th class="num">Effect on score</th></tr></thead><tbody>
+<tr><td>RST share</td><td class="num">30%</td><td class="num">0 to 0.7%</td><td class="num">+13.5</td></tr><tr><td>Ports probed by one host</td><td class="num">91</td><td class="num">0 to 1</td><td class="num">+9.9</td></tr><tr><td>New connections to one target</td><td class="num">46 /s</td><td class="num">0 to 1.5 /s</td><td class="num">+7.6</td></tr><tr><td>SYN share</td><td class="num">53%</td><td class="num">0 to 5%</td><td class="num">+5.3</td></tr></tbody></table></div>
+<p style="margin-top:12px">This makes sense: closed ports answer a scan with RST.</p></div>
+<h3>Live traffic</h3><p>The monitor scores the last 2 seconds every half second. With balanced sensitivity it raises an alert only after 3 checks in a row above 1.25, which avoids many false alarms. It can first learn the normal traffic of your own network and then trains again with it.</p></section>
+
+<section><h2>Questions your instructor may ask</h2><dl>
+<dt>Why not use only supervised models?</dt><dd>They can miss attacks they were never shown. With ARP spoofing hidden from training, Random Forest caught 0% of it, while Combined still caught 100%.</dd>
+<dt>Why is Isolation Forest so weak?</dt><dd>An attack may show in only 2 of 39 features, and its random splits rarely choose those. It is kept as a well-known reference.</dd>
+<dt>How do you prevent data leakage?</dt><dd>The scaler and models use training recordings only, the alert line uses normal traffic each model has not seen, and results come from separate recordings.</dd>
+<dt>Why windows and not single packets?</dt><dd>Many attacks look normal packet by packet. A flood or a scan only shows as a pattern.</dd>
+<dt>Does the program keep learning by itself?</dt><dd>No. Models change only when they are trained again, for example after learning your normal traffic.</dd>
+</dl></section></main></body></html>

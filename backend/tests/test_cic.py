@@ -6,8 +6,8 @@ import threading
 import numpy as np
 import pytest
 
-from anomalynet import cic
-from anomalynet.service import Workbench
+from anomalynet import cic_dataset
+from anomalynet.workbench import Workbench
 from test_capture import ACK, SYN, seg
 
 DAYS = {"mon": True, "tue": False, "wed": True, "thu": False, "fri": True}  # True: pcapng
@@ -31,8 +31,8 @@ def folder(tmp_path_factory):
         head = (struct.pack("<IIIHHqI", 0x0A0D0D0A, 28, 0x1A2B3C4D, 1, 0, -1, 28) + struct.pack("<IIHHII", 1, 20, 1, 0, 65535, 20)
                 if ng else struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         parts, n = [head], 0
-        eps = [(cic.epoch(day, e.start), cic.epoch(day, e.end), e) for e in cic.EPISODES if e.day == day]
-        for t in np.arange(cic.epoch(day, "09:00"), cic.epoch(day, "17:00"), 0.35):
+        eps = [(cic_dataset.epoch(day, e.start), cic_dataset.epoch(day, e.end), e) for e in cic_dataset.EPISODES if e.day == day]
+        for t in np.arange(cic_dataset.epoch(day, "09:00"), cic_dataset.epoch(day, "17:00"), 0.35):
             n += 1
             parts.append(record(ng, t, calm[n % 7]))
             for a, b, e in eps:
@@ -40,58 +40,58 @@ def folder(tmp_path_factory):
                     victim = {"192.168.10.": "192.168.10.9"}.get(*[(e.victims or ("192.168.10.5",))[0]] * 2)
                     for k in range(3):
                         parts.append(record(ng, t + 0.01 * (k + 1), seg(e.attackers[0], victim, n * 3 + k, 0, SYN, sp=1025 + n % 60000, dp=1 + (n * 3 + k) % 9000)))
-        (out / cic.FILES[day][1]).write_bytes(b"".join(parts))
+        (out / cic_dataset.FILES[day][1]).write_bytes(b"".join(parts))
     return out
 
 
 @pytest.fixture(scope="module")
 def imported(folder, tmp_path_factory):
     data = tmp_path_factory.mktemp("data")
-    counts = cic.run(data / "cic", str(folder), 1, log=lambda *_: None)
+    counts = cic_dataset.run(data / "cic", str(folder), 1, log=lambda *_: None)
     return data, counts
 
 
 def test_every_slice_is_found_and_labeled(imported):
     data, counts = imported
     assert counts == {"normal": 7, "mixed": 13, "test": 16}
-    from anomalynet.capture import Capture
+    from anomalynet.pcap_reader import Capture
     for part in ("mixed", "test"):
         cap = Capture.load(data / "cic" / f"cic-{part}.npz")
-        assert set(cic.ATTACKS) <= set(cap.labels.tolist())
+        assert set(cic_dataset.ATTACKS) <= set(cap.labels.tolist())
         assert (np.diff(cap.cols["ts"]) >= -1e-6).all()
     assert set(Capture.load(data / "cic" / "cic-normal.npz").labels) == {"normal"}
 
 
 def test_train_and_test_slices_do_not_overlap():
-    for e in cic.EPISODES:
-        a, b = [j for j in cic.jobs() if j[0].startswith(e.kind)]
+    for e in cic_dataset.EPISODES:
+        a, b = [j for j in cic_dataset.jobs() if j[0].startswith(e.kind)]
         assert a[3] < b[2]
 
 
 def test_attacker_outside_schedule_is_unclear(folder):
-    fmt_src = cic.Source(str(folder / cic.FILES["tue"][1]))
-    from anomalynet.capture import build
-    t = cic.epoch("tue", "12:00")
-    cap = build([(t + i, i, seg(cic.NAT, cic.WEB, i, 0, SYN)) for i in range(5)], 1, "x")
-    assert cic.label(cap, "tue").tolist() == [""] * 5
+    fmt_src = cic_dataset.Source(str(folder / cic_dataset.FILES["tue"][1]))
+    from anomalynet.pcap_reader import build
+    t = cic_dataset.epoch("tue", "12:00")
+    cap = build([(t + i, i, seg(cic_dataset.NAT, cic_dataset.WEB, i, 0, SYN)) for i in range(5)], 1, "x")
+    assert cic_dataset.label(cap, "tue").tolist() == [""] * 5
     assert fmt_src.size > 0
 
 
 def test_schedule_uses_atlantic_time():
-    assert cic.epoch("tue", "09:20") == 1499170800  # 2017-07-04 12:20 UTC
+    assert cic_dataset.epoch("tue", "09:20") == 1499170800  # 2017-07-04 12:20 UTC
 
 
 def test_records_start_anywhere(folder):
     for day in ("mon", "tue"):
-        b = (folder / cic.FILES[day][1]).read_bytes()
-        fmt = cic.Format(b[:65536])
+        b = (folder / cic_dataset.FILES[day][1]).read_bytes()
+        fmt = cic_dataset.Format(b[:65536])
         for start in (5000, 5001, 5037, 70003):
             got = list(fmt.records(b[start:start + 20000]))
-            assert len(got) > 20 and all(cic.epoch(day, "09:00") <= t for t, _ in got)
+            assert len(got) > 20 and all(cic_dataset.epoch(day, "09:00") <= t for t, _ in got)
 
 
 def test_remote_ranges_match_local(folder):
-    path = folder / cic.FILES["tue"][1]
+    path = folder / cic_dataset.FILES["tue"][1]
     blob = path.read_bytes()
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -115,7 +115,7 @@ def test_remote_ranges_match_local(folder):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        src = cic.Source(f"http://127.0.0.1:{srv.server_port}/x")
+        src = cic_dataset.Source(f"http://127.0.0.1:{srv.server_port}/x")
         assert src.size == len(blob) and src.read(1000, 500) == blob[1000:1500]
         H.ranges = False
         with pytest.raises(RuntimeError, match="range"):
@@ -125,12 +125,12 @@ def test_remote_ranges_match_local(folder):
 
 
 def test_training_across_datasets(imported):
-    from anomalynet.service import DATA
+    from anomalynet.workbench import DATA
     data, _ = imported
     bench = Workbench(DATA)
     # Generated captures come from the shared cache, CIC from the fake import.
     for part in ("normal", "mixed", "test"):
-        from anomalynet.capture import Capture
+        from anomalynet.pcap_reader import Capture
         bench.captures[f"cic-{part}"] = Capture.load(data / "cic" / f"cic-{part}.npz")
     bench.has_cic = lambda: True
     for train_on, test_on in (("cic", "cic"), ("both", "cic"), ("both", "generated"), ("generated", "cic")):

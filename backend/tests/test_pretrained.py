@@ -2,9 +2,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from anomalynet import pretrained
+from anomalynet.ml_models import pretrained_bert
 from anomalynet.api import app, bench
-from anomalynet.nets import DeepClassifier, DeepSVDD, VariationalAutoencoder
+from anomalynet.ml_models.deep_svdd import DeepSVDD
+from anomalynet.ml_models.neural_network import DeepClassifier
+from anomalynet.ml_models.variational_autoencoder import VariationalAutoencoder
 
 api = TestClient(app)
 rng = np.random.default_rng(0)
@@ -37,21 +39,21 @@ def ask(exp, capture, index):
 
 def test_packet_text_has_the_documented_shape():
     cap = bench.capture("demo-mixed")
-    i = int(np.flatnonzero(pretrained.usable(cap))[0])
+    i = int(np.flatnonzero(pretrained_bert.usable(cap))[0])
     linktype, frames = bench._frames("demo-mixed", {int(cap.frame[i])})
-    text = pretrained.as_text(cap, i, frames[int(cap.frame[i])], linktype).split()
+    text = pretrained_bert.as_text(cap, i, frames[int(cap.frame[i])], linktype).split()
     assert len(text) == 513 and text[3] == text[12] == "-1"
     assert text[4:6] == [str(int(cap.cols[k][i])) for k in ("sport", "dport")]
     assert text[7] == str(int(cap.cols["payload"][i])) and text[8] == str(int(cap.cols["ttl"][i]))
-    assert pretrained.as_text(cap, i, b"junk", 1) is None
+    assert pretrained_bert.as_text(cap, i, b"junk", 1) is None
 
 
-@pytest.mark.skipif(not pretrained.installed(), reason="pretrained model not downloaded")
+@pytest.mark.skipif(not pretrained_bert.installed(), reason="pretrained model not downloaded")
 def test_second_opinion(exp):
     r = ask(exp, "demo-mixed", 3)
     assert r.status_code == 200, r.text
     r = r.json()
-    assert 0 < r["asked"] <= pretrained.MAX_PACKETS and sum(x["count"] for x in r["labels"]) == r["asked"]
+    assert 0 < r["asked"] <= pretrained_bert.MAX_PACKETS and sum(x["count"] for x in r["labels"]) == r["asked"]
     up = api.post("/api/captures", files={"file": ("m.pcap", bench.pcap_path("demo-mixed").read_bytes())}).json()["id"]
     assert ask(exp, up, 3).json()["labels"] == r["labels"]
     assert ask(exp, up, 99999).status_code == 404
@@ -60,6 +62,6 @@ def test_second_opinion(exp):
 
 
 def test_missing_model_is_explained(exp, monkeypatch):
-    monkeypatch.setattr(pretrained, "installed", lambda: False)
+    monkeypatch.setattr(pretrained_bert, "installed", lambda: False)
     r = ask(exp, "demo-mixed", 3)
     assert r.status_code == 400 and "README" in r.json()["detail"]

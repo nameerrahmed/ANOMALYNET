@@ -14,11 +14,11 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import numpy as np
 
-from anomalynet import synth
-from anomalynet.capture import read_capture
-from anomalynet.live import RULES, Monitor
-from anomalynet.service import ATTACKS, Workbench
-from anomalynet.sources import SourceEnded
+from anomalynet import traffic_generator
+from anomalynet.pcap_reader import read_capture
+from anomalynet.live_monitor import RULES, Monitor
+from anomalynet.workbench import ATTACKS, Workbench
+from anomalynet.packet_sources import SourceEnded
 
 NORMAL_SEEDS, ATTACK_SEEDS = (91001, 91002, 91003, 91004), (92001, 92002, 92003)
 
@@ -78,9 +78,9 @@ def job(args):
     kind, seed = args
     bench = Workbench()
     if kind == "normal":
-        data, truth = synth.normal(seed, 3600)[0], []
+        data, truth = traffic_generator.normal(seed, 3600)[0], []
     else:
-        data, labels = synth.mixed(seed, list(synth.ATTACKS), 3, gap=(12, 20))
+        data, labels = traffic_generator.mixed(seed, list(traffic_generator.ATTACKS), 3, gap=(12, 20))
         truth = episodes(read_capture(data, "m", labels, limit=None))
     return truth, {name: [{"at": a["at"], "type": a["type"]} for a in watch(bench, data, name)] for name in RULES}
 

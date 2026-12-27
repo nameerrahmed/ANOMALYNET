@@ -1,4 +1,12 @@
-"""Holds captures and trained experiments in memory and answers the API's questions."""
+"""The middle of the program: holds captures and trained models in memory and answers the API's questions.
+
+Workbench.upload()          read an uploaded capture
+Workbench.features()        turn a capture into rows of features
+Workbench.train()           train the models that were chosen on the page
+Workbench.analyze()         score a capture and list the alerts
+Workbench.detail()          explain one alert
+Workbench.second_opinion()  ask the pretrained BERT about one alert
+"""
 from __future__ import annotations
 
 import csv
@@ -16,31 +24,33 @@ from typing import IO
 import dpkt
 import numpy as np
 
-from . import cic, pretrained, synth
-from .capture import Capture, read_capture
+from . import cic_dataset, traffic_generator
+from .pcap_reader import Capture, read_capture
 from .features import (LEVELS, packet_features, window_bounds, window_features, window_labels)
-from .models import MODELS
-from .training import Experiment, train
+from .ml_models import pretrained_bert
+from .ml_models.model_list import MODELS
+from .packet_table import packet_table
+from .paths import DATA
+from .train_models import Experiment, train
 
-DATA = Path(__file__).resolve().parent.parent / "data"
-# Raise these after changing synth.py or capture.py, so cached files are rebuilt.
+# Raise these after changing traffic_generator.py or pcap_reader.py, so cached files are rebuilt.
 GENERATOR_VERSION = "3"
 PARSER_VERSION = "3"
 MAX_UPLOADS = 6
 MAX_EXPERIMENTS = 12
 MAX_ROWS = 2500
 
-A = list(synth.ATTACKS)
+A = list(traffic_generator.ATTACKS)
 # name: (seed, builder). Different seeds mean different hosts, ports and attack strengths.
 GENERATED = {
-    "train-normal": lambda: synth.normal(11, 2400),
-    "train-mixed": lambda: synth.mixed(22, A, 4, gap=(6, 12)),
-    "test": lambda: synth.mixed(333, A, 3, gap=(6, 12)),
-    "test-normal": lambda: synth.normal(334, 600),
-    "demo-mixed": lambda: synth.mixed(44, ["syn_flood", "port_scan", "retransmission_storm", "dns_tunnel"], 1, strength=0.55),
-    "demo-retransmissions": lambda: synth.mixed(55, ["retransmission_storm"], 3, strength=0.7),
-    "demo-faults": lambda: synth.mixed(77, ["broadcast_storm", "zero_window", "rst_injection", "slowloris", "data_exfiltration"], 1, strength=0.6),
-    "demo-normal": lambda: synth.normal(66, 120),
+    "train-normal": lambda: traffic_generator.normal(11, 2400),
+    "train-mixed": lambda: traffic_generator.mixed(22, A, 4, gap=(6, 12)),
+    "test": lambda: traffic_generator.mixed(333, A, 3, gap=(6, 12)),
+    "test-normal": lambda: traffic_generator.normal(334, 600),
+    "demo-mixed": lambda: traffic_generator.mixed(44, ["syn_flood", "port_scan", "retransmission_storm", "dns_tunnel"], 1, strength=0.55),
+    "demo-retransmissions": lambda: traffic_generator.mixed(55, ["retransmission_storm"], 3, strength=0.7),
+    "demo-faults": lambda: traffic_generator.mixed(77, ["broadcast_storm", "zero_window", "rst_injection", "slowloris", "data_exfiltration"], 1, strength=0.6),
+    "demo-normal": lambda: traffic_generator.normal(66, 120),
 }
 DEMOS = {
     "demo-mixed": ("Four incidents", "SYN flood, port scan, retransmission storm and DNS tunnel in normal traffic"),
@@ -50,12 +60,12 @@ DEMOS = {
 }
 
 
-# Which captures play which part, per traffic source. CIC files come from cic.py.
+# Which captures play which part, per traffic source. CIC files come from cic_dataset.py.
 SOURCES = {
     "generated": {"normal": ["train-normal"], "mixed": ["train-mixed"], "test": ["test", "test-normal"]},
     "cic": {"normal": ["cic-normal"], "mixed": ["cic-mixed"], "test": ["cic-test"]},
 }
-ATTACKS = {**synth.ATTACKS, **cic.ATTACKS}
+ATTACKS = {**traffic_generator.ATTACKS, **cic_dataset.ATTACKS}
 
 
 class NotFound(KeyError):
@@ -329,7 +339,7 @@ class Workbench:
                           "unit": e.feats[j].unit, "value": float(x[j]), "typical": float(e.typical[j]),
                           "low": float(e.low[j]), "high": float(e.high[j]), "effect": float(effect[j])}
                          for j in order],
-            "packets": self._packets(cap, first, min(last, first + 400), a, b),
+            "packets": packet_table(cap, first, min(last, first + 400), a, b),
             "packet_total": last - first,
         }
 
@@ -351,49 +361,23 @@ class Workbench:
 
     def second_opinion(self, cid, eid, model, index) -> dict:
         """What the pretrained BERT says about a sample of the packets in one row."""
-        if not pretrained.installed():
+        if not pretrained_bert.installed():
             raise ValueError("The pretrained model is not installed. See the README for the download command.")
         cap = self.capture(cid)
         bounds = self._scored(cid, eid, model)[3]
         if not 0 <= index < len(bounds):
             raise NotFound("That row does not exist.")
         a, b = bounds[index]
-        fits = a + np.flatnonzero(pretrained.usable(cap)[a:b])
+        fits = a + np.flatnonzero(pretrained_bert.usable(cap)[a:b])
         picked = fits
-        if len(fits) > pretrained.MAX_PACKETS:
-            picked = fits[np.linspace(0, len(fits) - 1, pretrained.MAX_PACKETS).astype(int)]
+        if len(fits) > pretrained_bert.MAX_PACKETS:
+            picked = fits[np.linspace(0, len(fits) - 1, pretrained_bert.MAX_PACKETS).astype(int)]
         linktype, frames = self._frames(cid, {int(cap.frame[i]) for i in picked}) if len(picked) else (1, {})
-        texts = {int(i): pretrained.as_text(cap, i, frames[int(cap.frame[i])], linktype)
+        texts = {int(i): pretrained_bert.as_text(cap, i, frames[int(cap.frame[i])], linktype)
                  for i in picked if int(cap.frame[i]) in frames}
         texts = {i: t for i, t in texts.items() if t}
         verdicts = [{"frame": int(cap.frame[i]), "label": label, "share": p}
-                    for i, (label, p) in zip(texts, pretrained.classify(list(texts.values())))]
+                    for i, (label, p) in zip(texts, pretrained_bert.classify(list(texts.values())))]
         counts = Counter(v["label"] for v in verdicts)
         return {"packets": b - a, "usable": len(fits), "asked": len(verdicts), "verdicts": verdicts,
                 "labels": [{"label": k, "count": n} for k, n in counts.most_common()]}
-
-    @staticmethod
-    def _packets(cap, first, last, a, b):
-        c, t0 = cap.cols, cap.cols["ts"][0]
-        names = {6: "TCP", 17: "UDP", 1: "ICMP", -1: "ARP"}
-        bits = ((2, "SYN"), (1, "FIN"), (4, "RST"), (8, "PSH"), (16, "ACK"), (32, "URG"))
-        out = []
-        for i in range(first, last):
-            proto = int(c["proto"][i])
-            notes = [n for k, n in (("retrans", "Retransmission"), ("dupack", "Duplicate ACK"),
-                                    ("ooo", "Out of order"), ("arp_conflict", "ARP conflict"),
-                                    ("frag", "Fragment"), ("land", "Same source and target"),
-                                    ("unasked", "Unrequested reply")) if c[k][i]]
-            fl = int(c["flags"][i])
-            if proto == 6 and fl == 0:
-                notes.append("NULL flags")
-            elif fl & 41 == 41:
-                notes.append("XMAS flags")
-            out.append({
-                "frame": int(cap.frame[i]), "t": float(c["ts"][i] - t0), "src": str(cap.src[i]),
-                "dst": str(cap.dst[i]), "sport": int(c["sport"][i]), "dport": int(c["dport"][i]),
-                "proto": names.get(proto, str(proto)), "length": int(c["length"][i]),
-                "flags": " ".join(n for bit, n in bits if fl & bit), "notes": notes,
-                "focus": a <= i < b,
-            })
-        return out

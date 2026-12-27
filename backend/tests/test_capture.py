@@ -5,7 +5,7 @@ import dpkt
 import numpy as np
 import pytest
 
-from anomalynet.capture import ACK, SYN, CaptureError, read_capture
+from anomalynet.pcap_reader import ACK, SYN, CaptureError, read_capture
 from anomalynet.features import WINDOW, window_bounds, window_features, window_labels
 
 A, B = "10.0.0.1", "10.0.0.2"
