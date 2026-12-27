@@ -49,6 +49,11 @@ and stores the strongest window with its explanation and packets.
    ordinary bursts of traffic still raised about one alert a minute. Learn only while nothing is wrong, because it takes what it sees as normal.
 3. After a restart of AnomalyNet it continues watching the same adapter.
 
+After learning, the monitor scores only measurements that attacks push up (ports probed, new connections, pings and so
+on) against the highest values your own network reached. On a busy network, "unusual" alone says little: downloads and
+quiet minutes differ from each other as much as an attack does. Recordings that are too large to keep whole are thinned
+evenly, so the whole learning time counts. In this mode the alert lines are 1.0 (High, Balanced) and 1.25 (Low).
+
 | Sensitivity | Alert after |
 |---|---|
 | High | 2 checks in a row over 1.0 |
@@ -169,6 +174,7 @@ Every model has its own file in `backend/anomalynet/ml_models/`:
 | Logistic Regression | `logistic_regression.py` |
 | Neural Network | `neural_network.py` |
 | Combined (default) | `combined.py` |
+| Learned limits (live monitor, after learning) | `learned_limits.py` |
 | Names the attack type ("Looks like") | `attack_type_classifier.py` |
 | Pretrained BERT (second opinion) | `pretrained_bert.py` |
 

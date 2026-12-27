@@ -153,6 +153,41 @@ def test_learns_normal_traffic_first(monitor, monkeypatch):
     assert not (api_module.bench.data / f"{cid}.npz").exists()
 
 
+def test_long_learning_covers_the_whole_period(monitor, monkeypatch):
+    """A busy network once filled the memory after a sixth of the time, and the rest was silently ignored."""
+    from anomalynet import live_monitor
+    data = traffic_generator.normal(5, 600)[0]
+    total = len(read_capture(data, "x", limit=None))
+    monkeypatch.setattr(live_monitor, "MAX_PACKETS", total // 3)
+    kept = []
+    monkeypatch.setattr(monitor, "keep_learned", lambda cap, *_: kept.append(cap))
+    src = Instant(data)
+    monitor.open_source = lambda *_: src
+    run = live_monitor.Run(monitor, "adapter:x", "Test", 2.0, "balanced", 60, False, 1.0)
+    monkeypatch.setattr(run, "_reading", lambda work: pytest.raises(live_monitor.SourceEnded, work, src))
+    run._learn()
+    assert len(kept[0]) <= total // 3 and kept[0].duration > 400
+
+
+def test_attacks_stand_out_after_learning_a_restless_network(monitor):
+    """Quiet and busy periods in the learned traffic must not hide attacks, and must not raise alerts."""
+    from anomalynet.features import WINDOW
+    from anomalynet.ml_models.learned_limits import LearnedLimits
+    b = api_module.bench
+    rows = lambda c: b.features(c, "window", "time", 2.0)
+    normal = rows("train-normal")[0]
+    keys = [f.key for f in WINDOW]
+    restless = normal.copy()
+    for key, factor in (("pps", 60), ("bps", 200), ("sources", 40), ("bcast_pps", 300), ("top_src_pps", 80)):
+        restless[::3, keys.index(key)] *= factor
+    limits = LearnedLimits(WINDOW, restless[::2], normal)
+    assert (limits.score(restless[1::2]) > 1).mean() < 0.01
+    X, bounds = rows("test")
+    kinds = b.labels("test", "window", bounds).astype(str)
+    for kind in ("syn_flood", "port_scan", "udp_flood", "icmp_flood", "arp_spoof", "dns_tunnel"):
+        assert (limits.score(X[kinds == kind]) > 1).mean() > 0.6, kind
+
+
 def test_learning_from_silence_is_refused(monitor):
     monitor.open_source = lambda *_: Fake()
     monitor.start("adapter:x", title="Test adapter", learn=0.001)

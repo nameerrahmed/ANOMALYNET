@@ -16,22 +16,27 @@ import threading
 import time
 import uuid
 from collections import Counter, OrderedDict, deque
+from dataclasses import replace
 
 import numpy as np
 
 from . import packet_sources, traffic_generator
 from .pcap_reader import MAX_PACKETS, NUMERIC, CaptureError, Parser, read_capture, to_capture
 from .features import window_bounds, window_features
+from .ml_models.attack_type_classifier import train_attack_type_classifier
+from .ml_models.learned_limits import LearnedLimits
 from .ml_models.model_list import MODELS
 from .windows_notification import toast
 from .packet_table import packet_table
-from .workbench import ATTACKS, DEMOS, NotFound, Workbench
+from .workbench import ATTACKS, DEMOS, SOURCES, NotFound, Workbench
 from .packet_sources import SourceEnded, SourceLost
 
 log = logging.getLogger("anomalynet.live")
 
 # sensitivity: (checks in a row, score needed)
 RULES = {"high": (2, 1.0), "balanced": (3, 1.25), "low": (3, 2.0)}
+LEARNED_RULES = {"high": (2, 1.0), "balanced": (3, 1.0), "low": (3, 1.25)}  # for the scores of learned_limits.py
+LEARN_BLOCK = 30       # seconds; long recordings are thinned by leaving out whole blocks
 QUIET_CHECKS = 10      # an alert ends after this many calm checks
 SETTLE = 0.15          # packets may arrive this late
 MAX_WINDOW = 60_000    # packets kept for one window during a flood
@@ -55,6 +60,7 @@ class Run:
         self.source, self.title, self.size = source, title, size
         self.sensitivity, self.learn, self.notify, self.speed = sensitivity, learn, notify, speed
         self.halt = threading.Event()
+        self.need, self.line = RULES[sensitivity]
         self.phase, self.message = "preparing", ""
         self.started = time.time()
         self.packets = self.checks = self.dropped = 0
@@ -77,6 +83,8 @@ class Run:
                                       None, 0.01, baseline)
             self.exp = self.bench.experiment(report["id"])
             self.det = self.exp.detectors["combined"]
+            if baseline:
+                self._use_limits(baseline)
             self._reading(self._watch)
         except SourceEnded:
             self.phase, self.progress = "finished", 1.0
@@ -87,6 +95,25 @@ class Run:
             self.phase, self.message = "error", "The monitor stopped because of an internal error. See the server window."
         finally:
             self._close_alerts(everything=True)
+
+    def _use_limits(self, baseline: str):
+        """Judge this network by its own limits. See ml_models/learned_limits.py for the reason."""
+        def rows(cid):
+            return self.bench.features(cid, "window", "time", self.size)[0][:, self.exp.columns]
+
+        own = rows(baseline)
+        self.det = limits = LearnedLimits(self.exp.feats, own, np.vstack([rows(c) for c in SOURCES["generated"]["normal"]]))
+        self.need, self.line = LEARNED_RULES[self.sensitivity]
+        # Name attack types by what goes beyond the limits, so that the busy background does not confuse the names.
+        X, kinds = [], []
+        for cid in SOURCES["generated"]["mixed"]:
+            X.append(rows(cid))
+            kinds.append(self.bench.labels(cid, "window", self.bench.features(cid, "window", "time", self.size)[1]).astype(str))
+        X, kinds = np.vstack(X), np.concatenate(kinds)
+        clear = (kinds != "") & (kinds != "normal") & (limits.score(X) > 0.8)
+        self.exp = replace(self.exp, scaler=limits, typical=np.median(own, axis=0), low=np.quantile(own, 0.05, axis=0),
+                           high=np.quantile(own, 0.95, axis=0),
+                           type_classifier=train_attack_type_classifier(limits, X[clear], kinds[clear]))
 
     def _reading(self, work):
         """Run `work` on the opened source, and reconnect when the adapter goes away."""
@@ -107,20 +134,30 @@ class Run:
     def _learn(self) -> str | None:
         rows: list = []
         began = None  # the clock starts once the adapter is open
+        every = 1     # keep one block out of this many
+
+        def kept(ts):
+            return int((ts - rows[0][0][0]) // LEARN_BLOCK) % every == 0
 
         def collect(src):
-            nonlocal began
+            nonlocal began, every
             began = began or time.monotonic()
             self.phase, self.message = "learning", ""
             parser = Parser(src.linktype)
             while not self.halt.is_set():
                 self.progress = min(1.0, (time.monotonic() - began) / (self.learn * 60))
-                if self.progress >= 1 or len(rows) >= MAX_PACKETS:
+                if self.progress >= 1:
+                    return
+                # A busy network fills the memory long before the time is up: keep samples from the whole period.
+                while len(rows) >= MAX_PACKETS and every < 4096:
+                    every *= 2
+                    rows[:] = [r for r in rows if kept(r[0][0])]
+                if len(rows) >= MAX_PACKETS:
                     return
                 for ts, buf in src.read():
                     self.packets += 1
                     got = parser.add(max(ts, rows[-1][0][0]) if rows else ts, buf)
-                    if got:
+                    if got and (not rows or kept(got[0][0])):
                         rows.append(got)
 
         self._reading(collect)
@@ -139,7 +176,7 @@ class Run:
         """The main loop: read new packets, keep the latest ones, and score them every quarter window."""
         self.phase, self.message = "watching", ""
         size, hop = self.size, self.size / 4
-        need, line = RULES[self.sensitivity]
+        need, line = self.need, self.line
         parser = Parser(src.linktype)
         ring: deque = deque(maxlen=MAX_WINDOW)  # the latest packets; old ones fall out
         last_ts = None              # time of the newest packet
@@ -419,7 +456,7 @@ class Monitor:
                 "phase": r.phase, "message": r.message, "source": r.source, "title": r.title, "size": r.size,
                 "sensitivity": r.sensitivity, "notify": r.notify, "speed": r.speed, "started": r.started,
                 "packets": r.packets, "checks": r.checks, "dropped": r.dropped, "progress": r.progress,
-                "injection": r.injection and dict(r.injection), "line": RULES[r.sensitivity][1], "history": list(r.history.copy()),
+                "injection": r.injection and dict(r.injection), "line": r.line, "history": list(r.history.copy()),
             }
             brief = [{k: v for k, v in a.items() if k not in ("features", "packets")}
                      for a in reversed(self.alerts.values())]
