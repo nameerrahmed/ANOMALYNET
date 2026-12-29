@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
 import type { CaptureInfo, Config, Live as LiveState, Meta, Report } from './api.ts'
 import { Analyze } from './Analyze.tsx'
+import { Learn } from './Learn.tsx'
 import { Live, running } from './Live.tsx'
 import { Models } from './Models.tsx'
 
-type Tab = 'live' | 'analyze' | 'models'
+type Tab = 'live' | 'analyze' | 'models' | 'learn'
 
 const START: Config = {
   level: 'window', mode: 'time', size: 2, features: [],
@@ -14,7 +15,7 @@ const START: Config = {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>(location.hash === '#models' ? 'models' : location.hash === '#live' ? 'live' : 'analyze')
+  const [tab, setTab] = useState<Tab>(location.hash === '#models' ? 'models' : location.hash === '#live' ? 'live' : location.hash === '#learn' ? 'learn' : 'analyze')
   const [live, setLive] = useState<LiveState | null>(null)
   const [meta, setMeta] = useState<Meta | null>(null)
   const [captures, setCaptures] = useState<CaptureInfo[]>([])
@@ -109,6 +110,7 @@ export default function App() {
           </button>
           <button type="button" className={tab === 'analyze' ? 'on' : ''} aria-current={tab === 'analyze' ? 'page' : undefined} onClick={() => setTab('analyze')}>Analyze capture</button>
           <button type="button" className={tab === 'models' ? 'on' : ''} aria-current={tab === 'models' ? 'page' : undefined} onClick={() => setTab('models')}>Train and compare</button>
+          <button type="button" className={tab === 'learn' ? 'on' : ''} aria-current={tab === 'learn' ? 'page' : undefined} onClick={() => setTab('learn')}>Learn the ML</button>
         </nav>
         <Theme />
       </header>
@@ -119,7 +121,7 @@ export default function App() {
         </div>
       )}
       <main>
-        {tab === 'live' && meta && live ? <Live meta={meta} live={live} onLive={setLive} /> : !meta || !report ? (
+        {tab === 'live' && meta && live ? <Live meta={meta} live={live} onLive={setLive} /> : tab === 'learn' && meta ? <Learn meta={meta} report={report} /> : !meta || !report ? (
           !error && (
             <div className="loading"><i className="spin" />
               <b>Preparing the training traffic and models</b>

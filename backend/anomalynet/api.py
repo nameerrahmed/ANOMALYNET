@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
 from . import traffic_generator
+from .attack_guide import attack_guide
 from .pcap_reader import MAX_PACKETS, CaptureError
 from .features import LEVELS
 from .live_monitor import Monitor
@@ -90,6 +91,11 @@ def meta():
         "bert": pretrained_bert.installed(),
         "limits": {"upload_mb": MAX_UPLOAD // 2**20, "packets": MAX_PACKETS},
     }
+
+
+@app.get("/api/guide")
+def guide():
+    return attack_guide(bench)
 
 
 @app.get("/api/captures")

@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnomalyNet learning brief</title>
+<meta name="claude:search" content="A study guide for a two-person network anomaly detection project. It explains what the program does, then gives the machine learning person and the networking person their own concepts, reading order and practice questions with hidden answers. Includes an interactive alert-rule demo and a table of 18 attacks. Also called a study brief or viva preparation.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070f26);--ink:light-dark(#0b1f4b,#e8edfa);--soft:light-dark(#edf0f7,#12204a);--line:light-dark(#c5cde0,#2c3d70);--hot:light-dark(#c90f54,#ff6b9f);--bar:light-dark(#8798c2,#6478ad)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(30px,4.5vw,64px) max(5vw,16px)}.band>*{max-width:1180px;margin-inline:auto}
+.top{background:#0b1f4b;color:#fff}.soft{background:var(--soft)}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.12;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px);margin-block:0 16px}h2{font-size:clamp(26px,3.4vw,36px);margin-block:0 12px}h3{font-size:20px;margin:28px 0 8px}
+p,li{max-width:70ch}p{margin-block:0 14px}.top p{max-width:62ch}h1,h2{max-width:1180px}
+.band>p{max-width:1180px}.band>p>span{display:block;max-width:70ch}
+ul,ol{padding-left:22px;margin-block:0 14px}li{margin-bottom:7px}
+a{color:inherit}code{font-size:.9em;overflow-wrap:anywhere}
+nav{display:flex;gap:8px;overflow-x:auto;padding-top:14px}nav a{flex:none;padding:10px 16px;border:1px solid #6f82b5;border-radius:4px;text-decoration:none;min-height:44px}
+.demo{background:var(--bg);color:var(--ink);border-radius:6px;padding:clamp(16px,2.5vw,28px);margin-top:26px}
+.plot{position:relative;height:210px;display:flex;align-items:flex-end;gap:3px;border-bottom:2px solid var(--ink);margin-top:14px}
+.plot i{flex:1;background:var(--bar);border-radius:2px 2px 0 0}.plot i.hit{background:var(--hot)}.plot i.fire{outline:3px solid var(--ink);outline-offset:1px}
+.plot b{position:absolute;left:0;right:0;border-top:2px dashed var(--ink);font-size:13px;line-height:1.3;pointer-events:none}
+.axis{display:flex;font-size:13px;margin-top:6px}.axis span{padding-right:6px}
+.pick{display:flex;flex-wrap:wrap;gap:8px}button{font:600 16px "Red Hat Text",sans-serif;min-height:44px;padding:8px 18px;border:1px solid var(--ink);border-radius:4px;background:none;color:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+#say{font-weight:600;margin:14px 0 0;min-height:3.1em}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:12px 48px}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;padding:0;list-style:none;margin-top:18px}
+.flow li{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:14px;margin:0}.flow strong{display:block}.flow small{display:block;font-size:13px;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}
+.num{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:18px 32px;margin-block:18px}.num b{display:block;font:700 38px/1.1 "Red Hat Display",sans-serif}.num .hot{color:var(--hot)}
+.row{display:grid;grid-template-columns:170px 1fr 58px;gap:10px;align-items:center;margin-bottom:7px;font-size:15px}.row div{background:var(--soft);height:16px;border-radius:2px}.row div i{display:block;height:100%;background:var(--bar);border-radius:2px}.row.k div i{background:var(--hot)}
+details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:12px 0;font-weight:600;max-width:75ch}details p{padding-left:18px}
+pre{overflow-x:auto;background:var(--soft);padding:14px;border-radius:6px;font-size:14px}.soft pre{background:var(--bg)}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:block;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:2px 0}.stack td:first-child{font-weight:600}.row{grid-template-columns:118px 1fr 50px;font-size:14px}}
+</style></head><body>
+
+<header class="band top">
+<h1>AnomalyNet spots unusual network traffic and says why</h1>
+<p>You give it a packet capture, or let it watch a network adapter. It summarises the traffic in short windows, scores each window against what normal looks like, and raises an alert when the score stays too high. It only reports. It never blocks anything.</p>
+<nav aria-label="Sections"><a href="#idea">The idea</a><a href="#ml">Person 1: ML</a><a href="#net">Person 2: Networking</a><a href="#attacks">Attacks</a><a href="#join">Where you meet</a><a href="#demo">Demo</a><a href="#limits">Limits</a></nav>
+<div class="demo">
+<strong>Try the alert rule</strong>
+<p>Each bar is one check, every half second. Choose a sensitivity and see when the alert opens. The scores are made up for illustration; the rules are the program's own.</p>
+<div class="pick" id="pick"><button data-k="high" aria-pressed="false">High</button><button data-k="balanced" aria-pressed="true">Balanced</button><button data-k="low" aria-pressed="false">Low</button></div>
+<div class="plot" id="plot" role="img" aria-label="Scores of 24 checks: a short harmless burst, then a longer attack"></div>
+<div class="axis"><span style="width:33.3%">Normal</span><span style="width:16.7%">Short burst</span><span>Attack starts here</span></div>
+<p id="say" aria-live="polite"></p>
+</div>
+</header>
+
+<section class="band" id="idea">
+<h2>Both of you: understand this first</h2>
+<div class="two"><div>
+<h3>The problem</h3>
+<p>A classic detection system compares traffic with a list of known attacks, so it can miss a new one. AnomalyNet mostly learns what <em>normal</em> looks like and flags what does not fit. This also catches network faults, such as heavy packet loss, that are not attacks at all.</p>
+</div><div>
+<h3>Why windows and not single packets</h3>
+<p>One SYN packet is normal. Hundreds per second to one server are a flood. The pattern only shows when packets are looked at together, so the default is a 2-second window described by 39 numbers. A single-packet mode with 25 numbers also exists, for packets that are odd by themselves.</p>
+</div></div>
+<h3>One port scan, from wire to alert</h3>
+<ol class="flow">
+<li><strong>1. Capture</strong>One computer sends SYNs to many ports of one server.<small>Person 2: <code>packet_sources.py</code></small></li>
+<li><strong>2. Parse</strong>Each packet becomes a record: addresses, ports, flags, sizes.<small>Person 2: <code>pcap_reader.py</code></small></li>
+<li><strong>3. Measure</strong>The window's "Ports probed by one host" value jumps.<small>Person 1: <code>features.py</code></small></li>
+<li><strong>4. Score</strong>The models say how far this is from normal. Above 1 is suspicious.<small>Person 1: <code>ml_models/</code></small></li>
+<li><strong>5. Alert</strong>Several high checks in a row open an alert, with the reasons.<small>Person 2: <code>live_monitor.py</code></small></li>
+</ol>
+<h3>Words you both need</h3>
+<table class="stack"><thead><tr><th>Word</th><th>Meaning in this project</th></tr></thead><tbody>
+<tr><td>Feature</td><td>One number that describes a packet or window, such as packets per second.</td></tr>
+<tr><td>Score</td><td>0 is typical traffic and 1 is the alert line. Every model is converted to this scale.</td></tr>
+<tr><td>False alarm</td><td>Normal traffic that was flagged. The training target is about 1% of normal windows.</td></tr>
+<tr><td>Recall</td><td>Of the real attacks, the share that was caught.</td></tr>
+<tr><td>Precision</td><td>Of the alerts, the share that was real.</td></tr>
+</tbody></table>
+</section>
+
+<section class="band soft" id="ml">
+<h2>Person 1: machine learning</h2>
+<p><span>Your story in one sentence: "I turn packets into numbers, teach models what normal looks like, and prove how well they work on traffic they have not seen."</span></p>
+<div class="two"><div>
+<h3>What to learn, in this order</h3>
+<ol>
+<li><strong>Features.</strong> What the 39 window features measure. Many describe the <em>worst single host</em>, so one attacker is not averaged away by everyone else.</li>
+<li><strong>Scaling.</strong> Bytes and percentages cannot be compared directly. The scaler makes 0 typical and about 2.6 the rarest 0.5% of normal traffic. It is fitted on normal training traffic only.</li>
+<li><strong>Two ways of learning.</strong> Unsupervised models see only normal traffic. Supervised models also see labelled attacks.</li>
+<li><strong>The alert line.</strong> Normal traffic is cut into four consecutive blocks. Each block is scored by a model trained on the others, and the line goes where about 1% would cross it.</li>
+<li><strong>Combined.</strong> Takes the highest score of its members, then gets its own alert line, because several models together would raise more false alarms.</li>
+<li><strong>Explanations.</strong> Swap one feature at a time with its typical value. If the score falls a lot, that feature was a main reason.</li>
+</ol>
+</div><div>
+<h3>The models, one line each</h3>
+<ul>
+<li><strong>Z-score:</strong> looks at the single most extreme feature. The simple method to beat.</li>
+<li><strong>One-Class SVM:</strong> draws a tight boundary around normal traffic.</li>
+<li><strong>Local Outlier Factor:</strong> asks if a point is in an emptier area than its 30 neighbours.</li>
+<li><strong>Isolation Forest:</strong> asks how few random cuts isolate a point.</li>
+<li><strong>Autoencoder and VAE:</strong> learn to rebuild normal rows, and rebuild strange ones badly.</li>
+<li><strong>Deep SVDD:</strong> pulls normal rows towards one centre. Distance is the score.</li>
+<li><strong>Random Forest:</strong> 300 decision trees vote. Supervised.</li>
+<li><strong>Logistic Regression:</strong> one weight per feature. Supervised.</li>
+<li><strong>Neural Network:</strong> three layers in PyTorch. Supervised.</li>
+</ul>
+<p>For windows, Combined uses One-Class SVM, Local Outlier Factor, Z-score and Random Forest.</p>
+</div></div>
+<h3>The result to remember: supervised models miss what they were never shown</h3>
+<p><span>Windows caught by Random Forest when an attack was in its training data, and when it was hidden. Combined caught 84% of data exfiltration and 100% of ARP spoofing in both cases, because three of its members learn from normal traffic only.</span></p>
+<div id="hid"></div>
+<h3>Numbers to know</h3>
+<div class="num"><div><b>92.8%</b>of anomaly windows caught by Combined, with 0.5% false alarms</div><div><b>95.9%</b>caught by the Neural Network, but with 1.8% false alarms, over the 1% target</div><div><b class="hot">3.9%</b>caught by Isolation Forest, the weakest model here</div></div>
+<div class="two"><div>
+<h3>Read the code in this order</h3>
+<ol><li><code>features.py</code>: the two lists at the top</li><li><code>ml_models/shared/scoring.py</code>: Scaler and Detector</li><li><code>train_models.py</code>: <code>train()</code> shows all four steps</li><li><code>ml_models/z_score.py</code>, then <code>one_class_svm.py</code>, <code>random_forest.py</code> and <code>combined.py</code></li><li><code>ml_models/learned_limits.py</code>: used live after learning</li><li><code>docs/EVALUATION.md</code>: the results</li></ol>
+</div><div>
+<h3>Try it yourself</h3>
+<p>In the Models tab, hide one attack from training and compare Random Forest with Combined. Or run this in <code>backend</code>:</p>
+<pre>.venv\Scripts\python compare_models.py --hide retransmission_storm</pre>
+</div></div>
+<h3>Practice questions</h3>
+<details><summary>Why is Combined the default when the Neural Network catches more?</summary><p>The Neural Network catches 95.9% but flags 1.8% of normal windows. Combined catches 92.8% with 0.5%. It also keeps working on attack types missing from the training data.</p></details>
+<details><summary>Why does Isolation Forest do so badly?</summary><p>It picks features at random for its cuts. An attack often shows in only 2 of 39 features, so the cuts rarely hit those. It is kept because it is the usual reference method.</p></details>
+<details><summary>Why cut the traffic into consecutive blocks rather than shuffle it?</summary><p>Neighbouring windows look alike. After shuffling, a model would be tested on near-copies of its training rows, and the alert line would look better than it is.</p></details>
+<details><summary>Why not report only accuracy?</summary><p>Attacks are rare. A model that never raises an alert could still have high accuracy. Recall and the false-alarm rate show both kinds of mistake.</p></details>
+<details><summary>Why did the pretrained BERT fail?</summary><p>It flagged 0% of 144 attack packets. It was trained on other networks' traffic, reads only single TCP packets with data, and our payloads are made up. It shows that a model may not carry over to different traffic. It is not a verdict on BERT within its own datasets.</p></details>
+<details><summary>How does an alert get its attack name?</summary><p>A separate Random Forest names windows that were already flagged. It can only choose among types it was trained on, and was right for 95.7% of anomaly windows in the generated tests.</p></details>
+</section>
+
+<section class="band" id="net">
+<h2>Person 2: networking and application</h2>
+<p><span>Your story in one sentence: "I get packets off the network, work out what each one means, and turn the scores into alerts people can use."</span></p>
+<div class="two"><div>
+<h3>What to learn, in this order</h3>
+<ol>
+<li><strong>Layers.</strong> An Ethernet frame holds an IP or ARP packet. IP holds TCP, UDP or ICMP. The parser unwraps them in this order.</li>
+<li><strong>TCP handshake.</strong> SYN, SYN-ACK, ACK. Then sequence numbers count the bytes sent, and ACKs say what arrived. FIN closes and RST aborts.</li>
+<li><strong>Retransmission.</strong> The same sequence number and length were already seen in that direction of the connection.</li>
+<li><strong>Duplicate ACK.</strong> The receiver repeats its last ACK while data is still outstanding, a sign that something is missing.</li>
+<li><strong>Capture.</strong> Windows does not hand raw packets to normal programs. Npcap is the driver that does, and the program calls it directly through <code>ctypes</code>.</li>
+<li><strong>Live window.</strong> The latest packets stay in memory. Every 0.5 s, the last 2 s are measured and scored.</li>
+</ol>
+</div><div>
+<h3>How an alert opens and closes</h3>
+<table class="stack"><thead><tr><th>Sensitivity</th><th>Before learning</th><th>After learning</th></tr></thead><tbody>
+<tr><td>High</td><td>2 checks over 1.0</td><td>2 checks over 1.0</td></tr><tr><td>Balanced</td><td>3 checks over 1.25</td><td>3 checks over 1.0</td></tr><tr><td>Low</td><td>3 checks over 2.0</td><td>3 checks over 1.25</td></tr></tbody></table>
+<p style="margin-top:14px">The checks must be in a row. An alert closes after 10 calm checks.</p>
+<h3>Why it learns your network first</h3>
+<p>On a real, busy Wi-Fi, every check was a false alarm before learning. After learning, it watches only measurements that attacks push up, and compares them with the highest values your own network reached. Learn only while nothing is wrong, because it takes what it sees as normal.</p>
+</div></div>
+<h3>Numbers to know, live monitor on Balanced</h3>
+<div class="num"><div><b>159 of 162</b>simulated attacks caught</div><div><b>1.4 s</b>median delay from the first attack packet</div><div><b class="hot">2.2</b>false alerts per hour, in simulated traffic</div></div>
+<div class="two"><div>
+<h3>Read the code in this order</h3>
+<ol><li><code>pcap_reader.py</code>: <code>Parser.add()</code>, then <code>TcpTracker.update()</code></li><li><code>packet_sources.py</code>: the <code>Adapter</code> and <code>Replay</code> classes</li><li><code>live_monitor.py</code>: <code>_watch()</code>, <code>_score()</code>, <code>_judge()</code></li><li><code>workbench.py</code>: holds captures and trained models</li><li><code>api.py</code>: the addresses the page calls</li><li><code>frontend/src/Live.tsx</code> and <code>Analyze.tsx</code></li></ol>
+</div><div>
+<h3>Try it yourself</h3>
+<p>Download an example capture in the Analyze capture tab and open it in Wireshark. Use these filters, then compare with what AnomalyNet reports:</p>
+<pre>tcp.flags.syn==1 &amp;&amp; tcp.flags.ack==0
+tcp.analysis.retransmission
+tcp.analysis.duplicate_ack</pre>
+<p>Counts may differ a little, because Wireshark uses its own rules.</p>
+</div></div>
+<h3>Practice questions</h3>
+<details><summary>How does a SYN flood hurt a server?</summary><p>Each SYN makes the server reserve space for a half-open connection. The attacker never finishes the handshake, so the space fills up and real users cannot connect.</p></details>
+<details><summary>How is a retransmission different from an out-of-order packet here?</summary><p>A retransmission repeats a sequence number and length already seen. An out-of-order segment has an older sequence number that was not seen before.</p></details>
+<details><summary>Can it see all traffic on the Wi-Fi?</summary><p>No. It sees what this computer sends and receives, plus broadcasts. It sees other devices' traffic only if this computer is their gateway or hotspot.</p></details>
+<details><summary>Why wait for several checks before alerting?</summary><p>It checks twice a second, which is 7,200 checks an hour. Even a 1% false-alarm rate would mean about 72 false hits an hour. Requiring several in a row removes most of them.</p></details>
+<details><summary>Does it work on encrypted traffic?</summary><p>Partly. It cannot read the content, but sizes, timing, ports and flags stay visible. So it can see a flood over HTTPS, but not malware inside a normal-looking download.</p></details>
+<details><summary>Is the "Inject a simulated attack" button dangerous?</summary><p>No. The packets are added inside the program, to what the monitor reads. Nothing is sent over the network, and the alert is marked as simulated.</p></details>
+</section>
+
+<section class="band soft" id="attacks">
+<h2>The 18 anomalies: what happens, and what gives them away</h2>
+<p><span>Person 2 should be able to explain the middle column and Person 1 the last one. The last column names the features designed to show it.</span></p>
+<table class="stack"><thead><tr><th>Anomaly</th><th>What happens on the network</th><th>What the features show</th></tr></thead><tbody id="att"></tbody></table>
+</section>
+
+<section class="band" id="join">
+<h2>Where your two parts meet</h2>
+<div class="two"><div><h3>Person 2 hands over a Capture</h3><p>One row per packet, with columns such as time, length, ports, flags and "is this a retransmission". <code>features.py</code> turns it into the numbers for the models.</p></div><div><h3>Person 1 hands back a score and reasons</h3><p><code>workbench.py</code> calls <code>train()</code>, and the live monitor uses the trained detector to get a score, the main reasons and a likely attack name.</p></div></div>
+<p><span>Each of you should be able to give the other's one-sentence story. Ask each other the practice questions above.</span></p>
+</section>
+
+<section class="band soft" id="demo">
+<h2>A demo you can both present</h2>
+<ol>
+<li><strong>Start it early.</strong> Double-click <code>start.bat</code> and open <code>http://127.0.0.1:8000</code>. The first start can take up to three minutes.</li>
+<li><strong>Person 2:</strong> open Analyze capture and choose the "Four incidents" example. Say what a capture is, and what happens in a SYN flood.</li>
+<li><strong>Person 1:</strong> open one alert. Explain the score and the features that caused it.</li>
+<li><strong>Person 1:</strong> open Models. Compare Combined with Isolation Forest, and say why they differ.</li>
+<li><strong>Person 2:</strong> open Live monitor and replay an example. Once it is watching, inject a simulated attack and wait for the alert.</li>
+<li><strong>Both:</strong> finish with the limits below. Saying them yourselves is stronger than being asked.</li>
+</ol>
+</section>
+
+<section class="band" id="limits">
+<h2>Be honest about the limits</h2>
+<ul>
+<li><strong>The results come from generated traffic.</strong> Training and test captures differ in hosts and attack strength, but the same generator made both. Real networks will be harder. Never say "it catches 93% of real attacks".</li>
+<li><strong>It cannot see attacks inside normal-looking content,</strong> such as SQL injection or malware downloads, or anything inside encryption.</li>
+<li><strong>Very slow attacks can hide,</strong> because each 2-second window looks normal.</li>
+<li><strong>Unusual does not always mean dangerous.</strong> A big download can be unusual. A person still has to judge the alert.</li>
+<li><strong>Only capture networks you own or may monitor.</strong></li>
+</ul>
+<p><span>Sources: the project code, <code>README.md</code>, <code>docs/EVALUATION.md</code>, <code>docs/LIVE.md</code> and <code>docs/PRETRAINED.md</code>.</span></p>
+</section>
+
+<script>
+{
+const A=[
+["SYN flood","Many connection requests that are never completed","New connections to one target, unanswered SYNs"],
+["Port scan","One host tries many ports to find open services","Ports probed by one host, illegal flags"],
+["UDP flood","Many UDP packets to random ports of one target","UDP ports hit by one host, packet rate"],
+["ICMP flood","A very high rate of pings","Ping rate of one host, ICMP share"],
+["Fragment flood","Many IP fragments that never form whole packets","Fragment share"],
+["HTTP flood","One client opens many web requests","Connections to one service"],
+["Slowloris","Many connections kept open with tiny pieces of a request","Parallel connections, tiny sends"],
+["DNS amplification","Large DNS answers sent to a victim that never asked","Unrequested replies"],
+["LAND attack","A packet whose source and target address are the same","Same source and target"],
+["Host sweep","One host looks for active devices across the network","Targets tried by one host"],
+["SSH brute force","Many short login connections to port 22","Connections to one service"],
+["ARP spoofing","A device claims the gateway's IP address, to receive its traffic","ARP conflicts, ARP reply rate"],
+["RST injection","Forged resets meant to break connections","RSTs without connection"],
+["DNS tunnel","Data hidden in long DNS names","DNS name length, DNS query rate"],
+["Data exfiltration","A large upload from one internal host","Upload rate of one host"],
+["Retransmission storm","A fault: packets are lost and sent again and again","Retransmission rate, worst connection"],
+["Broadcast storm","A fault: one device floods everyone","Broadcast rate"],
+["Zero-window stall","A fault: a receiver's buffer is full, so data stops","Zero-window rate"]];
+const $=i=>document.getElementById(i);
+$("att").innerHTML=A.map(r=>"<tr>"+r.map(c=>"<td>"+c+"</td>").join("")+"</tr>").join("");
+$("hid").innerHTML=[["Data exfiltration",82,1],["ARP spoofing",98,0]].map(r=>[["shown",r[1],""],["hidden",r[2]," k"]].map(x=>'<div class="row'+x[2]+'"><span>'+r[0]+", "+x[0]+'</span><div><i style="width:'+x[1]+'%"></i></div><b>'+x[1]+"%</b></div>").join("")).join("");
+const S=[.1,.2,.15,.3,.5,.4,.2,.3,1.3,1.4,.5,.3,1.2,1.6,2.3,2.8,3.1,2.9,2.4,1.9,1.5,1.4,1.3,1.35],R={high:[2,1],balanced:[3,1.25],low:[3,2]},M=3.4;
+const show=k=>{
+ const need=R[k][0],line=R[k][1];let run=0,at=-1;
+ S.forEach((s,i)=>{run=s>line?run+1:0;if(at<0&&run>=need)at=i});
+ $("plot").innerHTML=S.map((s,i)=>'<i class="'+(s>line?"hit ":"")+(i===at?"fire":"")+'" style="height:'+s/M*100+'%"></i>').join("")+'<b style="bottom:'+line/M*100+'%;transform:translateY(100%)">Line '+line+"</b>";
+ $("say").textContent=need+" checks in a row over "+line+". "+(at<12?"The alert opens on the harmless burst: fast, but a false alarm.":"The burst is ignored. The alert opens at the outlined bar, check "+(at-11)+" of the attack.");
+ document.querySelectorAll("#pick button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===k));
+};
+$("pick").addEventListener("click",e=>{const k=e.target.dataset.k;if(k)show(k)});
+show("balanced");
+}
+</script></body></html>

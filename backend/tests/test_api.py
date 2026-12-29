@@ -94,6 +94,24 @@ def test_blatant_attack_is_caught_even_when_never_shown(kind):
     assert t["caught"] / t["attacks"] >= 0.6, t
 
 
+def test_guide_explains_every_attack_with_measured_features():
+    g = api.get("/api/guide").json()
+    attacks = {a["key"]: a for a in g["attacks"]}
+    assert set(ATTACKS) <= set(attacks) and len(g["features"]) == 39
+    assert all(a["does"] and a["shows"] for a in attacks.values())
+    top = {"syn_flood": "target_syns", "port_scan": "max_ports", "udp_flood": "udp_ports", "icmp_flood": "icmp_pps",
+           "retransmission_storm": "retrans_rate", "dns_tunnel": "qname_len", "arp_spoof": "arp_conflicts",
+           "host_sweep": "hosts_tried", "slowloris": "parallel", "land_attack": "land", "zero_window": "zero_win"}
+    for kind, feature in top.items():
+        assert attacks[kind]["changes"][0]["key"] == feature, kind
+
+
+def test_every_attack_label_has_a_description():
+    from anomalynet.attack_guide import ABOUT
+    from anomalynet.workbench import ATTACKS as ALL
+    assert set(ABOUT) == set(ALL)
+
+
 def test_csv_and_removal():
     exp = api.post("/api/train", json={"models": ["combined"]}).json()
     data = bench.pcap_path("demo-retransmissions").read_bytes()

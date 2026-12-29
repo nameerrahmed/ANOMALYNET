@@ -191,10 +191,11 @@ explanations), `pytorch_base.py` (the PyTorch training loop) and `model_info.py`
 | `features.py` | turns packets into packet and window features |
 | `train_models.py` | trains the models, sets alert lines, measures results |
 | `workbench.py` | holds captures and trained models, analyzes captures |
+| `attack_guide.py` | explains every attack and measures which features it changes ("Learn the ML" tab) |
 | `packet_table.py` | the packet list shown under an alert |
 | `live_monitor.py` | background monitor |
 | `packet_sources.py` | network adapters (Npcap) and real-time replay |
 | `windows_notification.py` | Windows notifications |
 | `api.py` | the web addresses that the page calls |
 
-The page itself is in `frontend/src/`: `Live.tsx`, `Analyze.tsx` and `Models.tsx` are its three tabs.
+The page itself is in `frontend/src/`: `Live.tsx`, `Analyze.tsx`, `Models.tsx` and `Learn.tsx` are its four tabs.

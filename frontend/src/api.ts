@@ -52,6 +52,12 @@ export type Detail = {
   features: DetailFeature[]; packets: Packet[]; packet_total: number
 }
 
+export type GuideAttack = {
+  key: string; label: string; source: 'generated' | 'cic'; windows: number; does: string; shows: string
+  changes: { key: string; usual: number; low: number; high: number; during: number; shift: number }[]
+}
+export type Guide = { size: number; features: (FeatureInfo & { unit: string })[]; attacks: GuideAttack[] }
+
 export type Phase = 'off' | 'preparing' | 'learning' | 'watching' | 'reconnecting' | 'finished' | 'error'
 export type SecondOpinion = {
   packets: number; usable: number; asked: number
@@ -103,6 +109,7 @@ const q = (o: Record<string, string | number>) =>
 
 export const api = {
   meta: () => call<Meta>('/meta'),
+  guide: () => call<Guide>('/guide'),
   captures: () => call<CaptureInfo[]>('/captures'),
   upload: (file: File) => {
     const body = new FormData()
